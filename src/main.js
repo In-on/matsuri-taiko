@@ -32,7 +32,7 @@ document.querySelector('#game .gx').setAttribute('aria-label', 'タイトルへ�
 bag.onOpen = () => audio.start();
 
 const STARS = ['★☆☆', '★★☆', '★★★'];
-const NOTE = ['ゆっくり・印が少なめ', '祭囃子をまるごと1曲', '速い！連打だらけ'];
+const NOTE = ['ゆっくり・印が少なめ', 'トルコ行進曲をまるごと', '速い！連打だらけ'];
 function renderLevels() {
   const box = document.getElementById('levels');
   box.innerHTML = '';

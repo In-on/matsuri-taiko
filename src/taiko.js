@@ -1,39 +1,72 @@
-// 祭り太鼓：祭囃子に合わせて、左右から流れてくる印が太鼓のふちの輪に重なった瞬間にたたく。
+// 祭り太鼓：モーツァルト「トルコ行進曲」に合わせて、左右から流れてくる印が太鼓のふちの輪に重なった瞬間にたたく。
 // 左から来る印は画面の左側、右から来る印は右側をタップ。金色の「両」は左右いっしょに。
 // 連続で当てるほど点数が上がり、ゲージがたまると「お祭りモード」で点数 2 倍。
 import { VW, VH, TAU, clamp, lerp, rand, pick, rr, text, FONT_BRUSH, FONT_POP, easeOutCubic, easeOutBack } from './engine.js';
 import { Scene, flower, petalPath } from './scene.js';
-import { PHRASES, EIGHTH, hz } from './audio.js';
+import { hz } from './audio.js';
 
-// 1小節 = 8分音符 8 つ。L = 左、R = 右、B = 両方、. = なし
-const CHARTS = {
-  easy: [
-    'L.......', 'R.......', 'L...R...', 'B.......',
-    'L...L...', 'R...R...', 'L...R...', 'B.......',
-    'L.R.....', 'R.L.....', 'L...R...', 'B...B...',
-    'L.R.L...', 'R.L.R...', 'L...R...', 'B.......',
-  ],
-  normal: [
-    'L...R...', 'L...R...', 'L.L.R...', 'B.......',
-    'L.R.L.R.', 'L.R.L.R.', 'L.R.LLR.', 'B...B...',
-    'LLR.LLR.', 'L.RRL.R.', 'LRLRL...', 'B.B.B...',
-    'L.R.LRLR', 'L.RLR.L.', 'LLR.RRL.', 'B...LRLR',
-    'LRLRLRL.', 'L.R.B.B.', 'LLRRLRB.', 'B.LRB...',
-    'LRLRLLRR', 'LRLRLRLR', 'B.B.LRLR', 'B.......',
-  ],
-  hard: [
-    'L.R.LRLR', 'L.R.LRLR', 'LLRRLRLR', 'B...B...',
-    'LRLRLRLR', 'LLRRLLRR', 'LRRLRLLR', 'B.B.B.B.',
-    'LLR.LLR.', 'RRL.RRL.', 'LRLRLRB.', 'B.LRB.LR',
-    'LRLLRLRR', 'LRLRLLRR', 'B.LRLRB.', 'BBB.....',
-    'LRLRLRLR', 'RLRLRLRL', 'LLRRLLRR', 'B.B.LRLR',
-    'LRL.RLR.', 'LLRLRRLR', 'LRLRB.B.', 'B.LRLRLR',
-    'LRLRLLRR', 'LRLRLRLR', 'B.B.LRLR', 'LLRRLLRR',
-    'LRLRLRLR', 'B.LRB.LR', 'BLRBLRB.', 'B.......',
-  ],
+// ---- 曲：モーツァルト「トルコ行進曲」（ピアノソナタ第11番 K.331 第3楽章）より ----
+// 2/4拍子。1小節 = 16分音符 8 つ。音名:長さ（16分いくつ分、省略は1）。r は休み
+const BPM = 112;
+const SLOT = 60 / BPM / 4;     // 16分音符の長さ（秒）
+const NOTE_SEMI = { E4: -10, G4: -7, 'G#4': -6, A4: -5, B4: -3, C5: -2, D5: 0, 'D#5': 1, E5: 2, F5: 3, G5: 5, 'G#5': 6, A5: 7, B5: 9, C6: 10 };
+const PHRASE = {
+  // 有名な主題（イ短調）
+  A: {
+    pick: 'B4 A4 G#4 A4',
+    bars: ['C5:2 r:2 D5 C5 B4 C5', 'E5:2 r:2 F5 E5 D#5 E5', 'B5 A5 G#5 A5 B5 A5 G#5 A5', 'C6:4 A5:2 B5:2',
+      'C6:2 B5:2 A5:2 G#5:2', 'A5:2 E5:2 F5:2 D5:2', 'C5:4 B4 A4 B4:2', 'A4:4 r:4'],
+    chords: ['Am', 'Am', 'E', 'Am', 'Am', 'Dm', 'E', 'Am'],
+  },
+  // まん中のハ長調の部分から、イ短調にもどる
+  B: {
+    pick: 'C5 D5',
+    bars: ['E5:2 E5:2 F5 E5 D5 C5', 'B4:2 G4:2 r:2 C5 D5', 'E5:2 E5:2 F5 E5 D5 C5', 'B4:4 r:2 A4 B4',
+      'C5:2 C5:2 D5 C5 B4 A4', 'G#4:2 E4:2 r:2 A4 B4', 'C5:2 C5:2 D5 C5 B4 A4', 'G#4:4 r:4'],
+    chords: ['C', 'G', 'C', 'G', 'Am', 'E', 'Am', 'E'],
+  },
 };
-const SONGS = { easy: ['A', 'B', 'A', 'C'], normal: ['A', 'B', 'A', 'C', 'A', 'B'], hard: ['A', 'B', 'A', 'C', 'A', 'B', 'A', 'C'] };
-const LEAD = 2.0;            // 曲が始まるまで
+PHRASE.H = { ...PHRASE.A, up: 12 };   // 主題を1オクターブ上で
+// 和音：低音と、2つ目・4つ目の8分で鳴らす3音（D5からの半音の数）
+const CHORD = {
+  Am: [-29, [-17, -14, -10]], E: [-34, [-18, -15, -10]], Dm: [-24, [-12, -9, -5]],
+  C: [-26, [-14, -10, -7]], G: [-31, [-19, -15, -12]],
+};
+const SONGS = { easy: ['A', 'H', 'B', 'A'], normal: ['A', 'H', 'B', 'A', 'B', 'H'], hard: ['A', 'H', 'B', 'A', 'H', 'B', 'A', 'H'] };
+
+function parseNotes(str, up = 0) {
+  return str.split(/\s+/).map((tok) => { const [n, l] = tok.split(':'); return { semi: n === 'r' ? null : NOTE_SEMI[n] + up, len: +(l || 1) }; });
+}
+// 曲全体を、16分の位置ごとの音の並びにする（pos < 0 は最初の前打ち）
+function renderSong(song) {
+  const ev = [], chords = [];
+  song.forEach((k, pi) => {
+    const ph = PHRASE[k], up = ph.up || 0, start = pi * 64;
+    let pos = start - parseNotes(ph.pick).reduce((s, n) => s + n.len, 0);
+    for (const n of parseNotes(ph.pick, up)) { ev.push({ pos, ...n }); pos += n.len; }
+    ph.bars.forEach((bar) => { for (const n of parseNotes(bar, up)) { if (n.semi !== null) ev.push({ pos, ...n }); pos += n.len; } });
+    chords.push(...ph.chords);
+  });
+  return { ev: ev.filter((e) => e.semi !== null).sort((a, b) => a.pos - b.pos), chords };
+}
+// 旋律から譜面を作る。かんたん＝拍の頭だけ、ふつう＝8分、むずかしい＝16分ぜんぶ
+// 音が上がれば右、下がれば左。拍の頭の長い音は「両」
+function buildChart(key, ev, bars) {
+  const rows = Array.from({ length: bars }, () => Array(8).fill('.'));
+  let prev = null, side = 'L';
+  for (const e of ev) {
+    if (e.pos < 0) continue;
+    const b = Math.floor(e.pos / 8), i = e.pos % 8;
+    const use = key === 'easy' ? i % 4 === 0 : key === 'normal' ? i % 2 === 0 : true;
+    if (!use) continue;
+    // 前に置いた印とくらべて、上がれば右・下がれば左・同じなら反対側（片側にかたよらないように）
+    side = prev === null ? 'L' : e.semi > prev ? 'R' : e.semi < prev ? 'L' : (side === 'L' ? 'R' : 'L');
+    prev = e.semi;
+    rows[b][i] = e.len >= 4 && i % 4 === 0 ? 'B' : side;
+  }
+  return rows.map((r) => r.join(''));
+}
+const LEAD = 2.6;            // 曲が始まるまで
 const JUDGE = { great: 0.06, ok: 0.12 };
 const CY = 384, DR = 104;
 const TY = CY - DR - 62;   // 上のレーンの輪
@@ -48,14 +81,14 @@ const BTNS = [
 // 上から来る赤い印：小節ごとに、空いている8分の位置から選んで足す
 const TOP_PLAN = {
   easy: { every: 2, n: 1, prefer: [6, 4, 2] },
-  normal: { every: 1, n: 1, prefer: [6, 2, 4, 7, 3] },
-  hard: { every: 1, n: 2, prefer: [6, 3, 2, 7, 5, 1] },
+  normal: { every: 1, n: 1, prefer: [6, 2, 4] },
+  hard: { every: 1, n: 1, prefer: [6, 2, 4, 3, 7] },
 };
 function topSlots(key, b, bar) {
   const p = TOP_PLAN[key];
   if (b === 0 || b % p.every !== p.every - 1 && p.every > 1) return [];
   // 横の印のすぐ隣は避けて、たたきやすくする
-  const free = (i) => bar[i] === '.' && (key === 'hard' || (bar[i - 1] || '.') === '.' || (bar[i + 1] || '.') === '.');
+  const free = (i) => bar[i] === '.' && ((bar[i - 1] || '.') === '.' || (bar[i + 1] || '.') === '.');
   return p.prefer.filter(free).slice(0, p.n);
 }
 const BR = 82;
@@ -64,13 +97,9 @@ const COL = {
   blue: { grad: ['#b8e0ff', '#2a84f0', '#0a3a9a'], fx: '#4aa8ff', name: 'カッ' },
 };
 // 譜面の印に色をつける（決まった並びになるよう、乱数は小節ごとに固定）
-function noteColor(key, bar, i, ch) {
-  let h = (bar * 73856093) ^ (i * 19349663) ^ (key.length * 83492791);
-  const r = () => { h = (h * 1103515245 + 12345) & 0x7fffffff; return h / 0x7fffffff; };
-  r(); r();
+function noteColor(key, bar, i) {
   if (key === 'easy') return Math.floor(bar / 2) % 2 ? 'blue' : 'red';
-  if (key === 'normal') { h = (bar * 2654435761 + (i >> 1) * 40503) & 0x7fffffff; r(); return ch === 'B' ? (bar % 8 === 7 ? 'blue' : 'red') : r() < 0.42 ? 'blue' : 'red'; }
-  return ch === 'B' ? (r() < 0.35 ? 'blue' : 'red') : r() < 0.5 ? 'blue' : 'red';
+  return i % 4 === 0 ? 'red' : 'blue';   // 拍の頭はドン、裏はカッ
 }
 
 const PRIZES = {
@@ -79,25 +108,26 @@ const PRIZES = {
   hard: [['特賞', '金のばち', '🏆'], ['1等', '名人のはちまき', '🎌'], ['2等', '本物のばち', '🥁'], ['3等', '祭りはっぴ', '🎽'], ['参加賞', 'ラムネ菓子', '🍭']],
 };
 const NAMES = { easy: 'かんたん', normal: 'ふつう', hard: 'むずかしい' };
-const SPEEDS = { easy: 300, normal: 360, hard: 450 };
+const SPEEDS = { easy: 330, normal: 440, hard: 560 };
 
 function makeLevel(key) {
-  const chart = CHARTS[key];
+  const song = renderSong(SONGS[key]);
+  const chart = buildChart(key, song.ev, SONGS[key].length * 8);
   const notes = [];
   chart.forEach((bar, b) => {
     const tops = topSlots(key, b, bar);
     [...bar].forEach((ch, i) => {
-      if (ch !== '.') notes.push({ t: LEAD + (b * 8 + i) * EIGHTH, s: ch, c: noteColor(key, b, i, ch) });
-      else if (tops.includes(i)) notes.push({ t: LEAD + (b * 8 + i) * EIGHTH, s: 'U', c: 'red' });
+      if (ch !== '.') notes.push({ t: LEAD + (b * 8 + i) * SLOT, s: ch, c: noteColor(key, b, i) });
+      else if (tops.includes(i)) notes.push({ t: LEAD + (b * 8 + i) * SLOT, s: 'U', c: 'red' });
     });
   });
   // 全部「良」でつないだときの点数（ランクの基準）
   const max = notes.reduce((sum, n, i) => sum + 300 * (1 + Math.min(i, 50) / 50) * (n.s === 'B' ? 1.5 : 1), 0);
-  const L = { key, notes, bars: chart.length, song: SONGS[key], speed: SPEEDS[key], end: LEAD + chart.length * 8 * EIGHTH, max };
+  const L = { key, notes, bars: chart.length, song, speed: SPEEDS[key], end: LEAD + chart.length * 8 * SLOT + 0.6, max };
   const cut = [0.95, 0.75, 0.5, 0.25, 0];
   return {
     id: 'taiko-' + key, title: `祭り太鼓（${NAMES[key]}）`, level: NAMES[key], notes: notes.length,
-    how: ['祭囃子に合わせて、流れてくる印が太鼓の横の輪に重なった瞬間にたたこう。', '左から来る印は左のボタン、右から来る印は右のボタン。',
+    how: ['モーツァルトの「トルコ行進曲」に合わせて、流れてくる印が太鼓の横の輪に重なった瞬間にたたこう。', '左から来る印は左のボタン、右から来る印は右のボタン。',
       '赤い印（ドン）は赤いボタン、青い印（カッ）は青いボタン！', '金のふちの大きな印は、左右の同じ色をいっしょにたたく。', '上から来る赤い印は、まん中の「上」のボタン！', '続けて当てるほど点が上がる。ゲージがたまると「お祭りモード」で点数2倍！'],
     controls: { touch: '左右の赤・青のボタンと、まん中の上のボタンをタップ', mouse: '左：D＝青・F＝赤　右：J＝赤・K＝青　上：スペース（ボタンのクリックでも可）' },
     ranks: PRIZES[key].map(([rank, name, icon], i) => ({ min: Math.round(max * cut[i]), rank, name, icon })),
@@ -143,18 +173,53 @@ class Taiko {
     return this.useAudio ? this.g.audio.ctx.currentTime - this.t0 : performance.now() / 1000 - this.t0p;
   }
 
+  // 鳴らす音を時間順に並べておき、update で少し先の分だけ予約する（スマホでも重くならないように）
   schedule() {
-    const a = this.g.audio, t0 = this.t0;
-    // 篠笛の旋律
-    let tt = t0 + LEAD;
-    for (const k of this.L.song) for (const [semi, len] of PHRASES[k]) {
-      if (semi !== null) a.flute(hz(semi), tt, len * EIGHTH, this.out);
-      tt += len * EIGHTH;
+    const list = [], song = this.L.song;
+    for (const e of song.ev) list.push({ t: LEAD + e.pos * SLOT, k: 'mel', f: hz(e.semi), d: e.len * SLOT });
+    song.chords.forEach((name, b) => {
+      const [root, tri] = CHORD[name], t = LEAD + b * 8 * SLOT;
+      for (const i of [0, 4]) list.push({ t: t + i * SLOT, k: 'bass', f: hz(root), d: SLOT * 2 });
+      for (const i of [2, 6]) list.push({ t: t + i * SLOT, k: 'chord', fs: tri.map(hz), d: SLOT * 2 });
+      list.push({ t, k: 'drum', v: b % 2 ? 0.22 : 0.32 });
+    });
+    for (let i = 0; i < 3; i++) list.push({ t: LEAD - (4 - i) * SLOT * 4, k: 'drum', v: 0.25 });   // 前打ちの前に3つ
+    list.sort((a, b) => a.t - b.t);
+    this.sched = list; this.si = 0;
+    this.pump();
+  }
+
+  pump() {
+    if (!this.useAudio || !this.sched) return;
+    const a = this.g.audio, ctx = a.ctx, until = this.now + 1.2;
+    while (this.si < this.sched.length && this.sched[this.si].t < until) {
+      const e = this.sched[this.si++], at = this.t0 + e.t;
+      if (at < ctx.currentTime - 0.02) continue;
+      if (e.k === 'mel') this.voice(e.f, at, e.d, 0.16, 'mel');
+      else if (e.k === 'bass') this.voice(e.f, at, e.d, 0.15, 'bass');
+      else if (e.k === 'chord') for (const f of e.fs) this.voice(f, at, e.d, 0.035, 'chord');
+      else a.drum(at, e.v, this.out);
     }
-    // 伴奏の大太鼓（小さめ）：1拍目と3拍目
-    for (let b = 0; b < this.L.bars; b++) for (const i of [0, 4]) a.drum(t0 + LEAD + (b * 8 + i) * EIGHTH, 0.35, this.out);
-    // 最初のカウント
-    for (let i = 0; i < 4; i++) a.drum(t0 + LEAD - 4 * EIGHTH * 2 + i * EIGHTH * 2, 0.25, this.out);
+  }
+
+  // やわらかいピアノ風の音（立ち上がりをなめらかにして、高い成分は切る）
+  voice(f, t, dur, vol, kind) {
+    const ctx = this.g.audio.ctx;
+    const o = ctx.createOscillator(), gn = ctx.createGain(), lp = ctx.createBiquadFilter();
+    o.type = kind === 'bass' ? 'sine' : 'triangle'; o.frequency.setValueAtTime(f, t);
+    lp.type = 'lowpass'; lp.frequency.value = kind === 'mel' ? 2600 : 1200; lp.Q.value = 0.3;
+    const tail = kind === 'mel' ? Math.max(0.35, dur * 2.2) : Math.max(0.22, dur * 1.3);
+    gn.gain.setValueAtTime(0.0001, t);
+    gn.gain.linearRampToValueAtTime(vol, t + 0.012);
+    gn.gain.exponentialRampToValueAtTime(vol * 0.45, t + Math.min(dur, 0.25));
+    gn.gain.exponentialRampToValueAtTime(0.0001, t + tail);
+    o.connect(lp); lp.connect(gn); gn.connect(this.out);
+    if (kind === 'mel') {   // 1オクターブ上を少し混ぜて、きらっとさせる
+      const o2 = ctx.createOscillator(), g2 = ctx.createGain();
+      o2.type = 'sine'; o2.frequency.setValueAtTime(f * 2, t); g2.gain.value = 0.18;
+      o2.connect(g2); g2.connect(lp); o2.start(t); o2.stop(t + tail + 0.05);
+    }
+    o.start(t); o.stop(t + tail + 0.05);
   }
 
   dispose() {
@@ -258,6 +323,7 @@ class Taiko {
 
   update(dt, playing) {
     const g = this.g;
+    this.pump();
     this.drumHit.L = Math.max(0, this.drumHit.L - dt * 6);
     this.drumHit.R = Math.max(0, this.drumHit.R - dt * 6);
     this.drumHit.U = Math.max(0, this.drumHit.U - dt * 6);
@@ -295,7 +361,7 @@ class Taiko {
   // ------------------------------------------------------------ 描画
   draw(c) {
     const g = this.g, t = this.started ? this.now : 0;
-    const beat = this.started ? ((t - LEAD) / (EIGHTH * 2)) : g.t * 2;
+    const beat = this.started ? ((t - LEAD) / (SLOT * 4)) : g.t * 2;
     const pulse = Math.max(0, 1 - (((beat % 1) + 1) % 1) * 3);
     const hot = this.fever > 0 ? Math.min(1, this.feverT * 3, this.fever) : 0;
     const host = g.host;
@@ -388,11 +454,11 @@ class Taiko {
     }
     // 拍の線
     if (this.started) {
-      const b0 = Math.floor((t - LEAD) / (EIGHTH * 2));
+      const b0 = Math.floor((t - LEAD) / (SLOT * 4));
       for (let b = b0; b < b0 + 10; b++) {
-        const bt = LEAD + b * EIGHTH * 2, dx = (bt - t) * this.L.speed;
+        const bt = LEAD + b * SLOT * 4, dx = (bt - t) * this.L.speed;
         if (dx < 0) continue;
-        const strong = ((b % 4) + 4) % 4 === 0;
+        const strong = ((b % 2) + 2) % 2 === 0;
         c.fillStyle = strong ? 'rgba(255,230,190,.22)' : 'rgba(255,255,255,.08)';
         c.fillRect(JL - dx - 1, CY - 56, strong ? 3 : 2, 112); c.fillRect(JR + dx - 1, CY - 56, strong ? 3 : 2, 112);
         c.fillRect(VW / 2 - 56, TY - dx * TOPV - 1, 112, strong ? 3 : 2);
