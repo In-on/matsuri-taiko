@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>祭り太鼓</title>
+<meta name="description" content="夏祭りの祭囃子に合わせて太鼓をたたくリズムゲーム。スマホでもPCでも遊べます。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=M+PLUS+1p:wght@800&family=Yuji+Syuku&family=Zen+Maru+Gothic:wght@500;700&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#fff6e6;--night:#120f26;--lamp:#ffb347;--red:#e0372a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--night);color:var(--ink);font:16px/1.5 "Zen Maru Gothic",system-ui,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
+canvas{display:block}
+[hidden]{display:none!important}
+#stage{position:fixed;left:0;top:0;width:100%;height:100%;overflow:hidden}
+body.rot #stage{transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}
+#bg{position:absolute;inset:0;width:100%;height:100%}
+#title{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(6px,2vh,16px);padding:56px 16px 16px;text-align:center}
+#title h1{margin:0;font:400 clamp(44px,11vh,96px)/1 "Yuji Syuku",serif;color:#ffe14d;text-shadow:0 0 30px rgba(255,140,40,.7),0 4px 0 #6a1a0a}
+#title .sub{margin:0;opacity:.9;font-weight:700;text-shadow:0 2px 6px #000}
+.levels{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.lv{width:180px;padding:12px 10px 10px;border:2px solid var(--lamp);border-radius:18px;background:linear-gradient(#2a1d40,#1a1328);color:#fff;cursor:pointer;font:inherit;box-shadow:0 8px 30px rgba(0,0,0,.5);transition:transform .12s}
+.lv:hover,.lv:focus-visible{transform:translateY(-3px) scale(1.03);outline:none;box-shadow:0 0 24px rgba(255,180,70,.6)}
+.lv b{display:block;font:400 26px "Dela Gothic One",sans-serif;color:var(--lamp)}
+.lv .stars{color:#ffd34d;letter-spacing:2px}
+.lv small{display:block;opacity:.8;font-size:13px}
+.lv .best{display:block;margin-top:4px;font-size:13px;color:#ffe14d}
+.lv.easy b{color:#7ee08a}.lv.hard b{color:#ff6b5a}
+.howto{font-size:13px;opacity:.8;text-shadow:0 1px 3px #000}
+#sound{position:absolute;top:calc(12px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:rgba(20,12,24,.55);color:#fff;font-size:19px;line-height:1;cursor:pointer;z-index:5}
+@media (max-height:430px){.lv{width:150px;padding:8px}.lv b{font-size:22px}#title{padding-top:50px}}
+@media (max-height:430px){.gcard{padding:12px 18px}.gcard h2{font-size:26px}.ghow{font-size:14px;line-height:1.45}.gfinal{font-size:42px}.grank{font-size:40px}}
+/* 景品袋 */
+#bagbtn{position:absolute;top:calc(12px + env(safe-area-inset-top));right:calc(66px + env(safe-area-inset-right));height:42px;padding:0 14px 0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(20,12,24,.55);color:#fff;font:700 15px "Zen Maru Gothic",sans-serif;pointer-events:auto;cursor:pointer;z-index:5;display:flex;align-items:center;gap:6px}
+#bagbtn span{font-size:20px}
+#bagbtn b{min-width:1.4em;padding:0 6px;border-radius:999px;background:var(--red);font-size:14px;line-height:22px;text-align:center}
+#bagbtn.bump{animation:bump .5s}
+@keyframes bump{30%{transform:scale(1.25)}60%{transform:scale(.95)}}
+#bag{position:absolute;inset:0;z-index:8;display:grid;place-items:center;padding:16px;background:rgba(8,6,18,.7);pointer-events:auto}
+.bagbox{width:min(760px,100%);max-height:100%;display:flex;flex-direction:column;padding:18px 20px;border-radius:18px;background:#1d1630;border:2px solid var(--lamp)}
+.baghead{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.baghead h2{margin:0;font:400 28px "Dela Gothic One",sans-serif;color:var(--lamp)}
+.bagsum{flex:1;opacity:.8}
+.bagclose{width:44px;height:44px;border-radius:50%;border:0;background:#3a3150;color:#fff;font-size:20px;cursor:pointer}
+.baggrid{overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px;padding:2px}
+.bagitem{position:relative;padding:10px 6px 8px;border-radius:12px;background:#2a2142;border:2px solid var(--rc);text-align:center}
+.bagicon{font-size:40px;line-height:1.15}
+.bagname{font-weight:700;font-size:13px;line-height:1.3}
+.bagrank{font-size:11px;color:var(--rc)}
+.bagn{position:absolute;top:4px;right:6px;font-weight:700;font-size:13px;color:#ffd34d}
+.bagempty{grid-column:1/-1;opacity:.8;text-align:center;padding:20px}
+/* ミニゲーム */
+#game{position:absolute;inset:0;z-index:7;background:#0b0818;pointer-events:auto;touch-action:none}
+#game canvas{position:absolute;left:0;top:0}
+.gtop{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:12px;padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 0 calc(14px + env(safe-area-inset-left));pointer-events:none}
+.gtitle{font:400 22px "Dela Gothic One",sans-serif;color:var(--lamp);text-shadow:0 2px 6px #000}
+.gscore{display:flex;align-items:baseline;gap:6px;padding:2px 14px;border-radius:999px;background:rgba(10,6,20,.6)}
+.gscore small{font-size:12px;opacity:.8}
+.gscore b{font:400 24px "Dela Gothic One",sans-serif;color:#ffe14d;display:inline-block}
+.gscore b.bump{animation:bump .35s}
+.ginfo{padding:4px 12px;border-radius:999px;background:rgba(10,6,20,.6);font-weight:700;white-space:nowrap}
+.ginfo:empty{display:none}
+.gtime{font:400 22px "Dela Gothic One",sans-serif;text-shadow:0 2px 6px #000}
+#game.hurry .gtime{color:#ff6b5a;animation:bump .5s infinite}
+.gsp{flex:1}
+.gx{width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.4);background:rgba(20,12,24,.6);color:#fff;font-size:20px;cursor:pointer;pointer-events:auto}
+.gpanel{position:absolute;inset:0;display:grid;place-items:center;padding:14px;background:rgba(8,6,18,.45)}
+.gcard{width:min(560px,100%);max-height:100%;overflow:auto;padding:18px 22px;border-radius:20px;background:linear-gradient(#2a1d40,#1a1328);border:2px solid var(--lamp);box-shadow:0 10px 50px rgba(0,0,0,.6);text-align:center;animation:pop .35s cubic-bezier(.3,1.6,.5,1)}
+@keyframes pop{from{transform:scale(.7);opacity:0}}
+.gcard h2{margin:0 0 6px;font:400 34px/1.1 "Dela Gothic One",sans-serif;color:var(--lamp)}
+.grank{font-size:52px;text-shadow:0 0 24px currentColor}
+.ghow{margin:6px 0;padding:0 0 0 1.2em;text-align:left;line-height:1.6}
+.gctl{margin:6px 0;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.07);font-size:14px}
+.gtop{margin:6px 0;color:#ffd34d;font-weight:700}
+.gtop span{font-size:22px}
+.gbest{margin:4px 0;opacity:.75;font-size:14px}
+.gfinal{margin:0;font:400 56px/1.1 "Dela Gothic One",sans-serif;color:#ffe14d}
+.gfinal small{font-size:22px;margin-left:4px}
+.gfinal em{display:block;font:700 15px "Zen Maru Gothic",sans-serif;font-style:normal;color:#ff9bd2}
+.gline{margin:4px 0;opacity:.9}
+.gget{margin:8px 0 4px;font-weight:700;opacity:.85}
+.gget:empty{display:none}
+.gprizes{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:6px}
+.gprize{display:flex;align-items:center;gap:6px;padding:4px 12px 4px 6px;border-radius:999px;background:#2a2142;border:2px solid var(--rc);animation:pop .4s cubic-bezier(.3,1.6,.5,1) both}
+.gpi{font-size:28px}
+.gpn{font-weight:700;font-size:14px}
+.gpr{font-size:12px;color:var(--rc);font-weight:700}
+.grow{display:flex;gap:10px;justify-content:center;margin-top:12px}
+.grow button{font:700 17px "Zen Maru Gothic",sans-serif;min-height:48px;padding:8px 26px;border:0;border-radius:999px;color:#fff;cursor:pointer}
+.grow .main{background:var(--red);box-shadow:0 0 18px rgba(224,55,42,.6)}
+.grow .sub{background:#3a3150}
+@media (prefers-reduced-motion:reduce){.lv{transition:none}}
+</style>
+</head>
+<body>
+<div id="stage">
+<canvas id="bg"></canvas>
+<div id="title">
+  <h1>祭り太鼓</h1>
+  <p class="sub">祭囃子に合わせて、太鼓をたたこう！</p>
+  <div class="levels" id="levels"></div>
+  <p class="howto" id="howto"></p>
+</div>
+<button id="sound" type="button" aria-label="音のオン・オフ">♪</button>
+<button id="bagbtn" type="button" aria-label="景品袋"><span>🎁</span>景品<b>0</b></button>
+<div id="game" hidden><canvas></canvas>
+  <div class="gtop"><div class="gtitle"></div><div class="gscore"><small>とくてん</small><b>0</b></div><div class="ginfo"></div><div class="gsp"></div><div class="gtime"></div><button class="gx" type="button" aria-label="屋台をはなれる">×</button></div>
+  <div class="gpanel" hidden></div>
+</div>
+<div id="bag" hidden><div class="bagbox"><div class="baghead"><h2>景品袋</h2><span class="bagsum"></span><button class="bagclose" type="button" aria-label="とじる">×</button></div><div class="baggrid"></div></div></div>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
