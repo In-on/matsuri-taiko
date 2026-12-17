@@ -1,7 +1,8 @@
 // 祭り太鼓：祭囃子に合わせて、左右から流れてくる印が太鼓のふちの輪に重なった瞬間にたたく。
 // 左から来る印は画面の左側、右から来る印は右側をタップ。金色の「両」は左右いっしょに。
 // 連続で当てるほど点数が上がり、ゲージがたまると「お祭りモード」で点数 2 倍。
-import { VW, VH, TAU, clamp, lerp, rand, pick, rr, text, FONT_BRUSH, FONT_POP, easeOutCubic } from './engine.js';
+import { VW, VH, TAU, clamp, lerp, rand, pick, rr, text, FONT_BRUSH, FONT_POP, easeOutCubic, easeOutBack } from './engine.js';
+import { Scene, flower, petalPath } from './scene.js';
 import { PHRASES, EIGHTH, hz } from './audio.js';
 
 // 1小節 = 8分音符 8 つ。L = 左、R = 右、B = 両方、. = なし
@@ -34,8 +35,9 @@ const CHARTS = {
 const SONGS = { easy: ['A', 'B', 'A', 'C'], normal: ['A', 'B', 'A', 'C', 'A', 'B'], hard: ['A', 'B', 'A', 'C', 'A', 'B', 'A', 'C'] };
 const LEAD = 2.0;            // 曲が始まるまで
 const JUDGE = { great: 0.06, ok: 0.12 };
-const CY = 400, DR = 120;
-const JL = VW / 2 - DR - 50, JR = VW / 2 + DR + 50;
+const CY = 352, DR = 124;
+const JL = VW / 2 - DR - 62, JR = VW / 2 + DR + 62;
+const BTN = { L: { x: 205, y: 585 }, R: { x: VW - 205, y: 585 }, r: 92 };
 
 const PRIZES = {
   easy: [['特賞', 'お祭りのお面', '🎭'], ['1等', '風鈴', '🎐'], ['2等', '鈴のキーホルダー', '🔔'], ['3等', 'わたあめ', '🍥'], ['参加賞', 'ラムネ菓子', '🍭']],
@@ -76,8 +78,10 @@ class Taiko {
     this.started = false;
     this.drumHit = { L: 0, R: 0 };
     this.judgeTxt = null;
-    this.crowd = Array.from({ length: 22 }, (_, i) => ({ x: (i / 21) * (VW + 200) - 100, h: rand(90, 140), ph: rand(0, TAU), j: 0 }));
-    this.lanterns = Array.from({ length: 14 }, (_, i) => ({ x: (i / 13) * (VW + 160) - 80, y: 70 + Math.sin(i * 0.9) * 12 }));
+    this.scene = new Scene();
+    this.laneFlash = { L: 0, R: 0 };
+    this.btnFlower = Array.from({ length: 5 }, () => ({ a: rand(0, TAU), d: rand(0.2, 0.75), r: rand(12, 22), rot: rand(0, TAU) }));
+    this.feverT = 0;
   }
 
   start() {
@@ -155,8 +159,11 @@ class Taiko {
     n.done = true; n.res = kind;
     const x = n.s === 'R' ? JR : n.s === 'L' ? JL : VW / 2;
     if (kind === 'miss') {
+      if (this.combo >= 10) g.fx.pop(VW / 2, CY + DR + 40, `${this.combo} コンボ とぎれた…`, { color: '#c8c0d8', size: 28, life: 0.9, rise: 20 });
       this.combo = 0; this.counts.miss++;
-      this.judgeTxt = { s: '不可', c: '#9aa0b0', t: 0 };
+      this.judgeTxt = { s: '不可', c: '#e8e4f0', t: 0, miss: true };
+      const sides = n.s === 'B' ? [JL, JR] : [x];
+      for (const px of sides) g.fx.burst(px, CY, { n: 8, colors: ['#6a6478', '#a8a0b8'], speed: [40, 140], size: [5, 9], life: [0.3, 0.6], g: 200, drag: 3 });
       return;
     }
     this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo);
@@ -166,36 +173,55 @@ class Taiko {
     this.judgeTxt = { s: kind === 'great' ? '良' : '可', c: kind === 'great' ? '#ffd34d' : '#bfe6ff', t: 0 };
     const col = both ? '#ffd34d' : n.s === 'L' ? '#ff7a3a' : '#3ad0c0';
     const pts = both ? [JL, JR] : [x];
+    const great = kind === 'great';
     for (const px of pts) {
-      g.fx.ring(px, CY, col, 30, 110, 0.35, 8);
-      g.fx.sparks(px, CY, col, kind === 'great' ? 16 : 8);
+      g.fx.ring(px, CY, col, 36, great ? 130 : 95, 0.38, great ? 10 : 6);
+      if (great) g.fx.ring(px, CY, '#fff6d8', 20, 80, 0.25, 4);
+      g.fx.sparks(px, CY, col, great ? 18 : 8);
+      g.fx.burst(px, CY, { n: great ? 10 : 4, colors: ['#ffd34d', '#fff1b0'], speed: [200, 520], size: [7, 12], life: [0.35, 0.7], g: 500, drag: 2.2, shape: 'star' });
+      this.scene.gust(great ? 7 : 3, px, CY);
+      this.laneFlash[px < VW / 2 ? 'L' : 'R'] = 1;
     }
-    if (both) { g.fx.shake(8); g.sfx.don(1.2); g.fx.ring(VW / 2, CY, '#fff3c0', DR, DR + 120, 0.5, 10); }
-    for (const c of this.crowd) if (Math.random() < 0.3) c.j = 1;
+    if (both) {
+      g.fx.shake(9); g.sfx.don(1.2);
+      g.fx.ring(VW / 2, CY, '#ffe08a', DR, DR + 170, 0.55, 12);
+      g.fx.ring(VW / 2, CY, '#fff', DR, DR + 90, 0.35, 5);
+      g.fx.burst(VW / 2, CY, { n: 26, colors: ['#ffd34d', '#ff9bd2', '#fff'], speed: [250, 700], size: [8, 14], life: [0.5, 1.0], g: 600, shape: 'rect' });
+      this.scene.gust(18, VW / 2, CY);
+    }
+    if (this.combo > 0 && this.combo % 10 === 0) {
+      const big = this.combo % 50 === 0;
+      g.fx.pop(VW / 2, CY + DR + 78, `${this.combo} コンボ！`, { color: big ? '#ffd34d' : '#fff1d0', size: big ? 64 : 46, life: 1.2, rise: 40 });
+      this.scene.gust(big ? 60 : 24, VW / 2, CY - DR);
+      if (big) { g.fx.firework(rand(200, 420), rand(110, 220)); g.fx.firework(rand(860, 1080), rand(110, 220)); g.fx.flash('#ffe8b0', 0.25); }
+    }
     if (this.fever <= 0) {
       this.gauge = Math.min(1, this.gauge + (kind === 'great' ? 0.045 : 0.025) * (both ? 1.5 : 1));
       if (this.gauge >= 1) {
-        this.fever = 8; this.gauge = 1;
-        g.fx.flash('#ffd34d', 0.4); g.fx.confetti(90);
-        g.fx.pop(VW / 2, 200, 'お祭りモード！ 点数2倍', { color: '#ffd34d', size: 56, life: 1.6 });
+        this.fever = 8; this.gauge = 1; this.feverT = 0;
+        g.fx.flash('#ffd34d', 0.45); g.fx.confetti(110);
+        this.scene.gust(80, VW / 2, CY);
+        g.fx.firework(300, 170); g.fx.firework(980, 170);
         g.sfx.fanfare(false);
       }
     }
-    if (this.combo % 25 === 0) { g.fx.pop(VW / 2, CY - DR - 70, `${this.combo} 連打！`, { color: '#fff', size: 50 }); g.fx.firework(rand(200, 400), rand(120, 220)); g.fx.firework(rand(880, 1080), rand(120, 220)); }
-  }
+      }
 
   update(dt, playing) {
     const g = this.g;
     this.drumHit.L = Math.max(0, this.drumHit.L - dt * 6);
     this.drumHit.R = Math.max(0, this.drumHit.R - dt * 6);
     if (this.judgeTxt) this.judgeTxt.t += dt;
-    for (const c of this.crowd) c.j = Math.max(0, c.j - dt * 3);
+    this.laneFlash.L = Math.max(0, this.laneFlash.L - dt * 4);
+    this.laneFlash.R = Math.max(0, this.laneFlash.R - dt * 4);
+    this.feverT += dt;
+    this.scene.update(dt, this.fever > 0 ? 2.2 : 1);
     if (!this.started) return;
     const t = this.now;
     if (this.fever > 0) {
       this.fever -= dt;
       this.gauge = Math.max(0, this.fever / 8);
-      if (Math.random() < dt * 1.5) g.fx.firework(rand(150, VW - 150), rand(90, 230));
+      if (Math.random() < dt * 1.6) g.fx.firework(rand(150, VW - 150), rand(90, 230));
       if (this.fever <= 0) { this.fever = 0; this.gauge = 0; }
     }
     for (const n of this.notes) {
@@ -205,7 +231,7 @@ class Taiko {
       }
     }
     const total = this.notes.length, done = this.notes.filter((n) => n.done).length;
-    g.info(`${this.combo} コンボ ・ ${done}/${total}`);
+    g.info(`🌸 コンボ ${this.combo} ・ ${done}/${total}`);
     if (playing && t > this.L.end + 0.8) g.finish(0.6);
   }
 
@@ -218,130 +244,279 @@ class Taiko {
   draw(c) {
     const g = this.g, t = this.started ? this.now : 0;
     const beat = this.started ? ((t - LEAD) / (EIGHTH * 2)) : g.t * 2;
-    const pulse = Math.max(0, 1 - ((beat % 1) + 1) % 1 * 3);
-    // 夜空
-    const sky = c.createLinearGradient(0, g.T, 0, g.B);
-    sky.addColorStop(0, this.fever > 0 ? '#2a0f3a' : '#0c0a24'); sky.addColorStop(1, '#3a1a28');
-    c.fillStyle = sky; c.fillRect(g.L, g.T, g.R - g.L, g.B - g.T);
-    // やぐらのシルエット
-    c.fillStyle = '#140c18';
-    c.beginPath(); c.moveTo(VW / 2 - 330, 640); c.lineTo(VW / 2 - 240, 200); c.lineTo(VW / 2 + 240, 200); c.lineTo(VW / 2 + 330, 640); c.closePath(); c.fill();
-    c.fillRect(VW / 2 - 280, 180, 560, 30);
-    // 提灯の列（拍に合わせて明るく）
-    c.strokeStyle = '#2a1a10'; c.lineWidth = 2; c.beginPath(); c.moveTo(g.L, 60); c.quadraticCurveTo(VW / 2, 110, g.R, 60); c.stroke();
-    for (const l of this.lanterns) {
-      const y = l.y + 18;
-      c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.35 + pulse * 0.35 + (this.fever > 0 ? 0.2 : 0);
-      const gr = c.createRadialGradient(l.x, y, 0, l.x, y, 70); gr.addColorStop(0, '#ffb060'); gr.addColorStop(1, 'rgba(255,120,40,0)');
-      c.fillStyle = gr; c.fillRect(l.x - 70, y - 70, 140, 140);
-      c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
-      c.fillStyle = '#ff8a3a'; c.beginPath(); c.ellipse(l.x, y, 16, 22, 0, 0, TAU); c.fill();
-      c.fillStyle = '#1a0a06'; c.fillRect(l.x - 9, y - 24, 18, 5); c.fillRect(l.x - 9, y + 19, 18, 5);
-    }
-    // 観客
-    c.fillStyle = '#0a0610';
-    for (const p of this.crowd) {
-      const y = 720 - p.h + Math.sin(g.t * 4 + p.ph) * 3 - p.j * 24;
-      c.beginPath(); c.arc(p.x, y, 26, 0, TAU); c.fill();
-      c.fillRect(p.x - 34, y + 20, 68, p.h);
-      if (p.j > 0.3) { c.fillRect(p.x - 46, y - 30, 12, 50); c.fillRect(p.x + 34, y - 30, 12, 50); }
-    }
+    const pulse = Math.max(0, 1 - (((beat % 1) + 1) % 1) * 3);
+    const hot = this.fever > 0 ? Math.min(1, this.feverT * 3, this.fever) : 0;
+    const host = g.host;
+    // 背景（神社・夜桜・金の雲）と灯り
+    this.scene.drawBackground(c, g.L, g.T, g.R, g.B, Math.min(2.5, (host.k || 1) * (host.dpr || 1)));
+    this.scene.drawLights(c, g.L, g.R, g.t, pulse * 0.6, hot);
+    if (hot > 0) this.drawRays(c, hot);
     // 流れのレーン
-    for (const [x0, x1, col] of [[g.L, JL, '#ff7a3a'], [JR, g.R, '#3ad0c0']]) {
-      c.fillStyle = 'rgba(10,6,20,.6)'; c.fillRect(x0, CY - 56, x1 - x0, 112);
-      c.fillStyle = col; c.globalAlpha = 0.25; c.fillRect(x0, CY - 56, x1 - x0, 4); c.fillRect(x0, CY + 52, x1 - x0, 4); c.globalAlpha = 1;
-    }
-    // 拍の線
-    if (this.started) {
-      c.strokeStyle = 'rgba(255,255,255,.12)'; c.lineWidth = 2;
-      const b0 = Math.floor((t - LEAD) / (EIGHTH * 2));
-      for (let b = b0; b < b0 + 8; b++) {
-        const bt = LEAD + b * EIGHTH * 2, dx = (bt - t) * this.L.speed;
-        if (dx < 0) continue;
-        c.beginPath(); c.moveTo(JL - dx, CY - 50); c.lineTo(JL - dx, CY + 50); c.moveTo(JR + dx, CY - 50); c.lineTo(JR + dx, CY + 50); c.stroke();
-      }
-    }
-    // 判定の輪
-    for (const [x, col, k] of [[JL, '#ff7a3a', this.drumHit.L], [JR, '#3ad0c0', this.drumHit.R]]) {
-      c.strokeStyle = col; c.lineWidth = 6 + k * 6; c.globalAlpha = 0.8;
-      c.beginPath(); c.arc(x, CY, 44 + k * 8, 0, TAU); c.stroke(); c.globalAlpha = 1;
-      c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 2; c.beginPath(); c.arc(x, CY, 36, 0, TAU); c.stroke();
-    }
+    this.drawLanes(c, t);
     // 太鼓
-    this.drawDrum(c, pulse);
+    this.drawDrum(c, pulse, hot);
     // 印
     if (this.started) {
       for (let i = this.notes.length - 1; i >= 0; i--) {
         const n = this.notes[i];
         if (n.done) continue;
         const dx = (n.t - t) * this.L.speed;
-        if (dx > 900) continue;
-        if (n.s === 'L' || n.s === 'B') this.drawNote(c, JL - dx, n.s === 'B' ? 'B' : 'L', n.s === 'B' && n.hitL);
-        if (n.s === 'R' || n.s === 'B') this.drawNote(c, JR + dx, n.s === 'B' ? 'B' : 'R', n.s === 'B' && n.hitR);
+        if (dx > 980) continue;
+        if (n.s === 'L' || n.s === 'B') this.drawNote(c, JL - dx, n.s === 'B' ? 'B' : 'L', n.s === 'B' && n.hitL, -1);
+        if (n.s === 'R' || n.s === 'B') this.drawNote(c, JR + dx, n.s === 'B' ? 'B' : 'R', n.s === 'B' && n.hitR, 1);
       }
     }
+    // 花びら（手前）
+    this.scene.drawPetals(c);
     // 判定の文字
-    if (this.judgeTxt && this.judgeTxt.t < 0.5) {
-      const k = this.judgeTxt.t / 0.5;
-      text(c, this.judgeTxt.s, VW / 2, CY - DR - 40 - k * 20, { size: 64 * (1 + (1 - k) * 0.2), color: this.judgeTxt.c, font: FONT_BRUSH, alpha: 1 - k * k });
+    this.drawJudge(c);
+    // 祭りゲージ（帯）と左右のボタン
+    this.drawBanner(c, hot);
+    this.drawButton(c, 'L');
+    this.drawButton(c, 'R');
+    if (this.started && t < LEAD) {
+      const k = clamp(t / 0.4, 0, 1);
+      c.save(); c.translate(VW / 2, 190); c.scale(easeOutBack(k), easeOutBack(k));
+      text(c, t < LEAD - 1 ? 'はじまるよ…' : 'それっ！', 0, 0, { size: 64, color: '#ffe9a0', font: FONT_BRUSH, stroke: '#3a1206', sw: 0.12 });
+      c.restore();
     }
-    if (this.combo >= 3) text(c, `${this.combo}`, VW / 2, CY + 10, { size: 72, color: this.fever > 0 ? '#ffd34d' : '#fff' });
-    // ゲージ
-    rr(c, VW / 2 - 220, 600, 440, 26, 13); c.fillStyle = 'rgba(10,6,20,.7)'; c.fill();
-    rr(c, VW / 2 - 220, 600, Math.max(26, 440 * this.gauge), 26, 13);
-    c.fillStyle = this.fever > 0 ? `hsl(${(g.t * 300) % 360},90%,60%)` : '#ffb347'; c.fill();
-    text(c, this.fever > 0 ? 'お祭りモード！' : '祭りゲージ', VW / 2, 613, { size: 18, stroke: 'rgba(0,0,0,.6)' });
-    // タップの目安（スマホ）
-    if (g.touch) {
-      for (const [x, s, col] of [[180, '左', '#ff7a3a'], [VW - 180, '右', '#3ad0c0']]) {
-        c.globalAlpha = 0.18 + (s === '左' ? this.drumHit.L : this.drumHit.R) * 0.4;
-        c.fillStyle = col; c.beginPath(); c.arc(x, 600, 90, 0, TAU); c.fill();
-        c.globalAlpha = 0.7; text(c, s, x, 600, { size: 48, stroke: null }); c.globalAlpha = 1;
-      }
-    }
-    if (this.started && t < LEAD) text(c, t < LEAD - 1 ? 'はじまるよ…' : 'それっ！', VW / 2, 200, { size: 56, color: '#ffe14d' });
   }
 
-  drawDrum(c, pulse) {
-    const x = VW / 2, y = CY, k = Math.max(this.drumHit.L, this.drumHit.R);
-    const r = DR * (1 + k * 0.05);
-    // 胴
-    c.fillStyle = '#5a2a12'; c.beginPath(); c.ellipse(x, y + 26, r + 18, r + 10, 0, 0, TAU); c.fill();
-    c.fillStyle = '#7a3a18'; c.beginPath(); c.arc(x, y, r + 16, 0, TAU); c.fill();
-    // 鋲
-    c.fillStyle = '#c9a050';
-    for (let i = 0; i < 24; i++) { const a = (i / 24) * TAU; c.beginPath(); c.arc(x + Math.cos(a) * (r + 8), y + Math.sin(a) * (r + 8), 4, 0, TAU); c.fill(); }
-    // 皮
-    const sk = c.createRadialGradient(x - r * 0.3, y - r * 0.3, 10, x, y, r);
-    sk.addColorStop(0, '#fff8e6'); sk.addColorStop(1, '#d9c8a2');
-    c.fillStyle = sk; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
-    // 巴の紋
-    c.save(); c.translate(x, y); c.rotate(this.g.t * 0.2 + k * 0.3);
-    c.fillStyle = 'rgba(190,40,30,.85)';
-    for (let i = 0; i < 3; i++) {
-      c.rotate(TAU / 3);
-      c.beginPath(); c.arc(0, -r * 0.3, r * 0.2, 0, TAU); c.fill();
-      c.beginPath(); c.moveTo(r * 0.2, -r * 0.3); c.quadraticCurveTo(r * 0.45, r * 0.05, r * 0.05, r * 0.2); c.quadraticCurveTo(r * 0.3, 0, 0, -r * 0.1); c.fill();
+  drawRays(c, hot) {
+    c.save(); c.translate(VW / 2, CY); c.rotate(this.g.t * 0.35);
+    c.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 16; i++) {
+      c.rotate(TAU / 16);
+      const g = c.createLinearGradient(0, 0, 0, -620);
+      g.addColorStop(0, `rgba(255,215,110,${0.22 * hot})`); g.addColorStop(1, 'rgba(255,180,60,0)');
+      c.fillStyle = g; c.beginPath(); c.moveTo(-14, 0); c.lineTo(-70, -620); c.lineTo(70, -620); c.lineTo(14, 0); c.fill();
     }
     c.restore();
-    if (k > 0 || pulse > 0) {
-      c.globalCompositeOperation = 'lighter'; c.globalAlpha = k * 0.5 + pulse * 0.12;
-      const gl = c.createRadialGradient(x, y, r * 0.3, x, y, r * 1.6); gl.addColorStop(0, '#ffd08a'); gl.addColorStop(1, 'rgba(255,160,60,0)');
-      c.fillStyle = gl; c.fillRect(x - r * 1.6, y - r * 1.6, r * 3.2, r * 3.2);
+  }
+
+  drawLanes(c, t) {
+    const g = this.g, H = 62;
+    for (const [side, x0, x1, col, rgb] of [['L', g.L, JL, '#ff7a3a', '255,122,58'], ['R', JR, g.R, '#34d6e0', '52,214,224']]) {
+      const outer = side === 'L' ? x0 : x1, inner = side === 'L' ? x1 : x0;
+      const bg = c.createLinearGradient(outer, 0, inner, 0);
+      bg.addColorStop(0, 'rgba(8,4,18,.25)'); bg.addColorStop(1, 'rgba(8,4,18,.72)');
+      c.fillStyle = bg; c.fillRect(x0, CY - H, x1 - x0, H * 2);
+      const f = this.laneFlash[side];
+      if (f > 0) {
+        const fl = c.createLinearGradient(inner, 0, inner + (outer - inner) * 0.6, 0);
+        fl.addColorStop(0, `rgba(${rgb},${0.35 * f})`); fl.addColorStop(1, `rgba(${rgb},0)`);
+        c.fillStyle = fl; c.fillRect(x0, CY - H, x1 - x0, H * 2);
+      }
+      // 光る縁取り（外側ほど消える）
+      const ln = c.createLinearGradient(outer, 0, inner, 0);
+      ln.addColorStop(0, `rgba(${rgb},0)`); ln.addColorStop(0.5, `rgba(${rgb},.55)`); ln.addColorStop(1, col);
+      c.fillStyle = ln; c.fillRect(x0, CY - H - 2, x1 - x0, 3); c.fillRect(x0, CY + H - 1, x1 - x0, 3);
+      c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.35;
+      c.fillRect(x0, CY - H - 5, x1 - x0, 9); c.fillRect(x0, CY + H - 4, x1 - x0, 9);
       c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+    }
+    // 拍の線
+    if (this.started) {
+      const b0 = Math.floor((t - LEAD) / (EIGHTH * 2));
+      for (let b = b0; b < b0 + 10; b++) {
+        const bt = LEAD + b * EIGHTH * 2, dx = (bt - t) * this.L.speed;
+        if (dx < 0) continue;
+        const strong = ((b % 4) + 4) % 4 === 0;
+        c.fillStyle = strong ? 'rgba(255,230,190,.22)' : 'rgba(255,255,255,.08)';
+        c.fillRect(JL - dx - 1, CY - 56, strong ? 3 : 2, 112); c.fillRect(JR + dx - 1, CY - 56, strong ? 3 : 2, 112);
+      }
+    }
+    // 判定の輪
+    for (const [side, x, col] of [['L', JL, '#ff7a3a'], ['R', JR, '#34d6e0']]) {
+      const k = this.drumHit[side];
+      const r = 50 + k * 6;
+      c.globalCompositeOperation = 'lighter';
+      const gl = c.createRadialGradient(x, CY, r - 10, x, CY, r + 34 + k * 20);
+      gl.addColorStop(0, col); gl.addColorStop(1, 'rgba(0,0,0,0)');
+      c.globalAlpha = 0.45 + k * 0.4; c.fillStyle = gl; c.beginPath(); c.arc(x, CY, r + 34 + k * 20, 0, TAU); c.fill();
+      c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+      c.fillStyle = 'rgba(12,6,20,.82)'; c.beginPath(); c.arc(x, CY, r - 4, 0, TAU); c.fill();
+      c.strokeStyle = col; c.lineWidth = 9; c.beginPath(); c.arc(x, CY, r, 0, TAU); c.stroke();
+      c.strokeStyle = 'rgba(255,240,210,.7)'; c.lineWidth = 1.5; c.beginPath(); c.arc(x, CY, r - 9, 0, TAU); c.stroke();
     }
   }
 
-  drawNote(c, x, kind, half) {
-    const big = kind === 'B', r = big ? 40 : 32;
-    const col = big ? '#ffc830' : kind === 'L' ? '#ff6a2a' : '#22c0b0';
-    c.globalAlpha = half ? 0.4 : 1;
-    c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.arc(x + 3, CY + 5, r, 0, TAU); c.fill();
-    c.fillStyle = '#fff'; c.beginPath(); c.arc(x, CY, r, 0, TAU); c.fill();
-    c.fillStyle = col; c.beginPath(); c.arc(x, CY, r - 5, 0, TAU); c.fill();
-    c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.ellipse(x - r * 0.25, CY - r * 0.35, r * 0.45, r * 0.22, -0.4, 0, TAU); c.fill();
-    c.fillStyle = '#fff'; c.font = `${big ? 34 : 26}px ${FONT_BRUSH}`; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(big ? '両' : kind === 'L' ? '左' : '右', x, CY + 2);
+  drawDrum(c, pulse, hot) {
+    const x = VW / 2, y = CY, k = Math.max(this.drumHit.L, this.drumHit.R);
+    const r = DR * (1 + k * 0.04 + pulse * 0.012);
+    // 後光
+    c.globalCompositeOperation = 'lighter';
+    const halo = c.createRadialGradient(x, y, r * 0.8, x, y, r * 1.9);
+    halo.addColorStop(0, `rgba(255,190,100,${0.28 + k * 0.35 + hot * 0.25})`); halo.addColorStop(1, 'rgba(255,120,40,0)');
+    c.fillStyle = halo; c.beginPath(); c.arc(x, y, r * 1.9, 0, TAU); c.fill();
+    c.globalCompositeOperation = 'source-over';
+    // 房（左右の飾りひも）
+    for (const sd of [-1, 1]) {
+      const sw = Math.sin(this.g.t * 2 + sd) * 4 + sd * k * 6;
+      c.strokeStyle = '#b8201a'; c.lineWidth = 5;
+      c.beginPath(); c.moveTo(x + sd * (r + 14), y - 12); c.quadraticCurveTo(x + sd * (r + 30), y - 4, x + sd * (r + 26) + sw, y + 22); c.stroke();
+      c.fillStyle = '#d8301e'; c.beginPath(); c.ellipse(x + sd * (r + 26) + sw, y + 26, 9, 7, 0, 0, TAU); c.fill();
+      c.fillStyle = '#a81810';
+      c.beginPath(); c.moveTo(x + sd * (r + 26) + sw - 8, y + 30); c.lineTo(x + sd * (r + 26) + sw * 1.4 + 9, y + 30); c.lineTo(x + sd * (r + 26) + sw * 1.6 + 6, y + 64); c.lineTo(x + sd * (r + 26) + sw * 1.6 - 6, y + 64); c.closePath(); c.fill();
+      c.fillStyle = '#e8c060'; c.fillRect(x + sd * (r + 26) + sw - 8, y + 31, 17, 4);
+    }
+    // 胴（木）
+    const body = c.createLinearGradient(x - r, y - r, x + r, y + r);
+    body.addColorStop(0, '#8a3a18'); body.addColorStop(0.5, '#5a1e0c'); body.addColorStop(1, '#3a1206');
+    c.fillStyle = '#2a0e06'; c.beginPath(); c.ellipse(x, y + 16, r + 24, r + 16, 0, 0, TAU); c.fill();
+    c.fillStyle = body; c.beginPath(); c.arc(x, y, r + 22, 0, TAU); c.fill();
+    c.strokeStyle = '#c99a48'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, r + 21, 0, TAU); c.stroke();
+    c.strokeStyle = 'rgba(255,220,160,.35)'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, r + 21, Math.PI * 1.1, Math.PI * 1.6); c.stroke();
+    // 鋲（金）
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * TAU, bx = x + Math.cos(a) * (r + 11), by = y + Math.sin(a) * (r + 11);
+      const tg = c.createRadialGradient(bx - 1.5, by - 1.5, 0.5, bx, by, 5);
+      tg.addColorStop(0, '#fff6c0'); tg.addColorStop(0.5, '#e0b050'); tg.addColorStop(1, '#7a5010');
+      c.fillStyle = tg; c.beginPath(); c.arc(bx, by, 5, 0, TAU); c.fill();
+    }
+    // 皮
+    const sk = c.createRadialGradient(x - r * 0.35, y - r * 0.35, 8, x, y, r);
+    sk.addColorStop(0, '#fffaf0'); sk.addColorStop(0.7, '#f1e2c2'); sk.addColorStop(1, '#cdb48a');
+    c.fillStyle = sk; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+    c.strokeStyle = 'rgba(120,80,30,.25)'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, r - 6, 0, TAU); c.stroke();
+    // 三つ巴
+    c.save(); c.translate(x, y); c.rotate(this.g.t * 0.25 + k * 0.4); c.scale(1 + k * 0.06, 1 + k * 0.06);
+    const tm = c.createRadialGradient(-10, -10, 4, 0, 0, r * 0.5);
+    tm.addColorStop(0, '#ff5a3a'); tm.addColorStop(1, '#c41e14');
+    c.fillStyle = tm;
+    // 勾玉の形：頭（円）から尾が時計回りに細く伸びる
+    const rc = r * 0.28, hr = r * 0.135, sw = 1.95;
+    for (let i = 0; i < 3; i++) {
+      const a0 = (i / 3) * TAU;
+      c.beginPath();
+      const N = 18, outer = [], inner = [];
+      for (let j = 0; j <= N; j++) {
+        const u = j / N, a = a0 + u * sw, w = hr * Math.pow(1 - u, 1.1), rm = rc + hr * 0.35 * u;
+        outer.push([Math.cos(a) * (rm + w), Math.sin(a) * (rm + w)]);
+        inner.push([Math.cos(a) * (rm - w), Math.sin(a) * (rm - w)]);
+      }
+      c.moveTo(...outer[0]);
+      for (const p of outer) c.lineTo(...p);
+      for (let j = inner.length - 1; j >= 0; j--) c.lineTo(...inner[j]);
+      c.closePath(); c.fill();
+      c.beginPath(); c.arc(Math.cos(a0) * rc, Math.sin(a0) * rc, hr, 0, TAU); c.fill();
+    }
+    c.restore();
+    // 光（拍・ヒット）
+    if (k > 0 || pulse > 0) {
+      c.globalCompositeOperation = 'lighter'; c.globalAlpha = k * 0.45 + pulse * 0.1;
+      const gl = c.createRadialGradient(x, y, r * 0.1, x, y, r);
+      gl.addColorStop(0, '#fff0c8'); gl.addColorStop(1, 'rgba(255,200,120,0)');
+      c.fillStyle = gl; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+      c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+    }
+    // コンボ数
+    if (this.combo >= 5) {
+      const big = this.combo >= 50;
+      text(c, `${this.combo}`, x, y + r * 0.62, { size: big ? 40 : 34, color: hot ? '#ffd34d' : '#fff6e0', stroke: '#5a1a08', sw: 0.16 });
+    }
+  }
+
+  drawNote(c, x, kind, half, dir) {
+    const big = kind === 'B', r = big ? 42 : 34;
+    const col = big ? ['#fff0a0', '#ffc020', '#c07a08'] : kind === 'L' ? ['#ffb080', '#ff5a1e', '#b8300a'] : ['#a8f4ff', '#18c0d8', '#0a7088'];
+    if (x < this.g.L - 60 || x > this.g.R + 60) return;
+    c.globalAlpha = half ? 0.45 : 1;
+    // 尾（流れてくる向きの後ろ）
+    c.globalCompositeOperation = 'lighter';
+    const tl = c.createLinearGradient(x, 0, x + dir * 110, 0);
+    tl.addColorStop(0, col[1]); tl.addColorStop(1, 'rgba(0,0,0,0)');
+    c.globalAlpha = (half ? 0.15 : 0.35); c.fillStyle = tl;
+    c.beginPath(); c.moveTo(x, CY - r * 0.7); c.lineTo(x + dir * 110, CY - 4); c.lineTo(x + dir * 110, CY + 4); c.lineTo(x, CY + r * 0.7); c.fill();
+    const gl = c.createRadialGradient(x, CY, r * 0.6, x, CY, r * 1.7);
+    gl.addColorStop(0, col[1]); gl.addColorStop(1, 'rgba(0,0,0,0)');
+    c.globalAlpha = half ? 0.2 : 0.55; c.fillStyle = gl; c.beginPath(); c.arc(x, CY, r * 1.7, 0, TAU); c.fill();
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = half ? 0.45 : 1;
+    c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.arc(x + 2, CY + 5, r, 0, TAU); c.fill();
+    c.fillStyle = '#fffaf0'; c.beginPath(); c.arc(x, CY, r, 0, TAU); c.fill();
+    const bg = c.createRadialGradient(x - r * 0.3, CY - r * 0.35, 2, x, CY, r - 4);
+    bg.addColorStop(0, col[0]); bg.addColorStop(0.55, col[1]); bg.addColorStop(1, col[2]);
+    c.fillStyle = bg; c.beginPath(); c.arc(x, CY, r - 5, 0, TAU); c.fill();
+    if (big) { c.strokeStyle = 'rgba(255,255,255,.7)'; c.lineWidth = 2; c.beginPath(); c.arc(x, CY, r - 10, 0, TAU); c.stroke(); }
+    c.fillStyle = 'rgba(255,255,255,.4)'; c.beginPath(); c.ellipse(x - r * 0.22, CY - r * 0.42, r * 0.45, r * 0.18, -0.3, 0, TAU); c.fill();
+    c.font = `${big ? 36 : 28}px ${FONT_BRUSH}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.lineWidth = 4; c.strokeStyle = 'rgba(60,20,0,.55)'; c.strokeText(big ? '両' : kind === 'L' ? '左' : '右', x, CY + 2);
+    c.fillStyle = '#fff'; c.fillText(big ? '両' : kind === 'L' ? '左' : '右', x, CY + 2);
     c.globalAlpha = 1;
+  }
+
+  drawJudge(c) {
+    const j = this.judgeTxt;
+    if (!j || j.t > 0.6) return;
+    const k = j.t / 0.6;
+    const s = j.t < 0.12 ? easeOutBack(j.t / 0.12) * 1.15 : 1.15 - Math.min(1, (j.t - 0.12) / 0.15) * 0.15;
+    const y = CY - DR - 58 - (j.miss ? -k * 10 : k * 14);
+    c.save(); c.translate(VW / 2, y); c.scale(s, s); c.globalAlpha = 1 - Math.max(0, (k - 0.6) / 0.4);
+    const size = j.s.length > 1 ? 74 : 88;
+    c.font = `${size}px ${FONT_BRUSH}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.lineJoin = 'round';
+    c.lineWidth = 14; c.strokeStyle = 'rgba(20,6,10,.85)'; c.strokeText(j.s, 0, 0);
+    c.lineWidth = 4; c.strokeStyle = j.miss ? '#8a8498' : '#fff6d8'; c.strokeText(j.s, 0, 0);
+    let fill = j.c;
+    if (j.s === '良') { fill = c.createLinearGradient(0, -size / 2, 0, size / 2); fill.addColorStop(0, '#fff6b0'); fill.addColorStop(0.5, '#ffc838'); fill.addColorStop(1, '#d88a10'); }
+    else if (j.s === '可') { fill = c.createLinearGradient(0, -size / 2, 0, size / 2); fill.addColorStop(0, '#ffffff'); fill.addColorStop(1, '#8fd8ff'); }
+    c.fillStyle = fill; c.fillText(j.s, 0, 0);
+    c.restore(); c.globalAlpha = 1;
+  }
+
+  drawBanner(c, hot) {
+    const y = 640, w = 470, x0 = VW / 2 - w / 2, x1 = VW / 2 + w / 2;
+    const g = this.g;
+    // 金の線（ゲージ）
+    c.fillStyle = 'rgba(40,20,8,.8)'; c.fillRect(x0, y - 3, w, 6);
+    const fillW = (w / 2) * this.gauge;
+    const gl = c.createLinearGradient(x0, 0, x1, 0);
+    if (hot) { const h = (g.t * 200) % 360; gl.addColorStop(0, `hsl(${h},90%,65%)`); gl.addColorStop(0.5, '#fff3b0'); gl.addColorStop(1, `hsl(${(h + 120) % 360},90%,65%)`); }
+    else { gl.addColorStop(0, '#b07a1e'); gl.addColorStop(0.5, '#fff0a8'); gl.addColorStop(1, '#b07a1e'); }
+    c.fillStyle = gl;
+    c.fillRect(VW / 2 - fillW, y - 3, fillW * 2, 6);
+    c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.5;
+    c.fillRect(VW / 2 - fillW, y - 7, fillW * 2, 14);
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+    for (const ex of [x0, x1]) { c.save(); c.translate(ex, y); c.rotate(Math.PI / 4); c.fillStyle = '#e8b64a'; c.fillRect(-6, -6, 12, 12); c.restore(); }
+    // 中央の札
+    const label = hot ? 'お祭りモード！' : this.gauge > 0.8 ? 'もうすぐお祭りモード' : '祭りのリズム';
+    const pw = hot ? 310 : 280, ph = 50;
+    rr(c, VW / 2 - pw / 2, y - ph / 2, pw, ph, 10);
+    const pb = c.createLinearGradient(0, y - ph / 2, 0, y + ph / 2);
+    pb.addColorStop(0, '#3a1a10'); pb.addColorStop(1, '#1a0a08');
+    c.fillStyle = pb; c.fill();
+    c.strokeStyle = '#d8a848'; c.lineWidth = 2; c.stroke();
+    flower(c, VW / 2 - pw / 2 + 24, y, 14, { fill: '#ffd0a0', center: '#d87020', rot: g.t * 0.5 });
+    flower(c, VW / 2 + pw / 2 - 24, y, 14, { fill: '#ffd0a0', center: '#d87020', rot: -g.t * 0.5 });
+    const sc = hot ? 1 + Math.sin(g.t * 10) * 0.05 : 1;
+    c.save(); c.translate(VW / 2, y + 1); c.scale(sc, sc);
+    text(c, label, 0, 0, { size: label.length > 7 ? 22 : 26, color: hot ? '#ffe680' : '#fff1d0', font: FONT_BRUSH, stroke: '#2a0e06', sw: 0.1 });
+    c.restore();
+  }
+
+  drawButton(c, side) {
+    const b = BTN[side], k = this.drumHit[side];
+    const r = BTN.r * (1 - k * 0.07);
+    const red = side === 'L';
+    c.save(); c.translate(b.x, b.y);
+    c.globalCompositeOperation = 'lighter';
+    const halo = c.createRadialGradient(0, 0, r * 0.7, 0, 0, r * 1.45);
+    halo.addColorStop(0, red ? `rgba(255,110,60,${0.25 + k * 0.5})` : `rgba(60,220,230,${0.25 + k * 0.5})`); halo.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = halo; c.beginPath(); c.arc(0, 0, r * 1.45, 0, TAU); c.fill();
+    c.globalCompositeOperation = 'source-over';
+    const bg = c.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r);
+    if (red) { bg.addColorStop(0, `rgba(255,140,110,${0.85})`); bg.addColorStop(0.6, 'rgba(214,64,44,.82)'); bg.addColorStop(1, 'rgba(120,24,16,.88)'); }
+    else { bg.addColorStop(0, 'rgba(150,240,240,.85)'); bg.addColorStop(0.6, 'rgba(40,160,170,.8)'); bg.addColorStop(1, 'rgba(10,70,90,.88)'); }
+    c.fillStyle = bg; c.beginPath(); c.arc(0, 0, r, 0, TAU); c.fill();
+    // 花の模様
+    c.save(); c.beginPath(); c.arc(0, 0, r - 3, 0, TAU); c.clip();
+    for (const f of this.btnFlower) flower(c, Math.cos(f.a) * f.d * r, Math.sin(f.a) * f.d * r + r * 0.2, f.r, { fill: 'rgba(255,255,255,.16)', center: 'rgba(255,255,255,.2)', rot: f.rot });
+    c.restore();
+    c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, r - 2, 0, TAU); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 6; c.beginPath(); c.arc(0, 0, r - 10, Math.PI * 1.1, Math.PI * 1.55); c.stroke();
+    text(c, red ? '左' : '右', 0, 4, { size: 76, font: FONT_BRUSH, color: '#fff8f0', stroke: red ? '#6a140a' : '#06404a', sw: 0.1 });
+    if (!this.g.touch) text(c, red ? 'F' : 'J', 0, r * 0.62, { size: 20, color: 'rgba(255,255,255,.75)', stroke: null });
+    c.restore();
   }
 }

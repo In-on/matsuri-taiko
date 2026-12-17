@@ -23,7 +23,7 @@ body.rot #stage{transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}
 #title h1{margin:0;font:400 clamp(44px,11vh,96px)/1 "Yuji Syuku",serif;color:#ffe14d;text-shadow:0 0 30px rgba(255,140,40,.7),0 4px 0 #6a1a0a}
 #title .sub{margin:0;opacity:.9;font-weight:700;text-shadow:0 2px 6px #000}
 .levels{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
-.lv{width:180px;padding:12px 10px 10px;border:2px solid var(--lamp);border-radius:18px;background:linear-gradient(#2a1d40,#1a1328);color:#fff;cursor:pointer;font:inherit;box-shadow:0 8px 30px rgba(0,0,0,.5);transition:transform .12s}
+.lv{width:196px;white-space:nowrap;padding:12px 10px 10px;border:2px solid var(--lamp);border-radius:18px;background:linear-gradient(#2a1d40,#1a1328);color:#fff;cursor:pointer;font:inherit;box-shadow:0 8px 30px rgba(0,0,0,.5);transition:transform .12s}
 .lv:hover,.lv:focus-visible{transform:translateY(-3px) scale(1.03);outline:none;box-shadow:0 0 24px rgba(255,180,70,.6)}
 .lv b{display:block;font:400 26px "Dela Gothic One",sans-serif;color:var(--lamp)}
 .lv .stars{color:#ffd34d;letter-spacing:2px}
@@ -93,6 +93,41 @@ body.rot #stage{transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}
 .grow button{font:700 17px "Zen Maru Gothic",sans-serif;min-height:48px;padding:8px 26px;border:0;border-radius:999px;color:#fff;cursor:pointer}
 .grow .main{background:var(--red);box-shadow:0 0 18px rgba(224,55,42,.6)}
 .grow .sub{background:#3a3150}
+
+/* ---- 和風の金縁デザイン ---- */
+.gcard .gtop{position:static;display:block;padding:0;margin:8px 0;pointer-events:auto}
+:root{--gold:linear-gradient(135deg,#fff1b0,#e8b64a 30%,#a8741e 55%,#ffe9a8 75%,#9a6a18)}
+.gtop{gap:10px}
+.gtitle,.gscore,.ginfo,.gtime:not(:empty){border:2px solid transparent;border-radius:16px;background:linear-gradient(#2c140c,#170806) padding-box,var(--gold) border-box;box-shadow:0 3px 10px rgba(0,0,0,.5),inset 0 0 12px rgba(255,180,90,.15)}
+.gtitle{padding:2px 16px;font:400 24px "Yuji Syuku",serif;color:#ffe9a0;text-shadow:0 0 10px rgba(255,180,60,.6),0 2px 0 #5a2406}
+.gscore{padding:2px 16px}
+.gscore small{font:700 13px "Zen Maru Gothic",sans-serif;color:#fff1d0}
+.gscore small::before{content:"🌸 "}
+.gscore b{background:linear-gradient(#fff6c0,#ffc838 55%,#d08810);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 0 #4a1a04)}
+.ginfo{padding:4px 16px;color:#fff1d0;font:700 15px "Zen Maru Gothic",sans-serif}
+.gx{border:2px solid transparent;background:linear-gradient(#2c140c,#170806) padding-box,var(--gold) border-box;color:#ffe9a0}
+.gpanel{background:rgba(10,4,14,.5)}
+.gcard{border:3px solid transparent;border-radius:22px;background:radial-gradient(ellipse at 50% 0,rgba(255,170,90,.18),transparent 60%) padding-box,linear-gradient(#3a1a14,#1c0a0c) padding-box,var(--gold) border-box;box-shadow:0 14px 60px rgba(0,0,0,.7),0 0 40px rgba(255,170,60,.2)}
+.gcard h2{font:400 36px/1.15 "Yuji Syuku",serif;color:#ffe9a0;text-shadow:0 0 14px rgba(255,170,60,.6),0 2px 0 #5a2406}
+.gcard h2::before,.gcard h2::after{content:"🌸";font-size:22px;margin:0 10px;vertical-align:middle}
+.ghow li::marker{color:#ffb3cb}
+.gctl{background:rgba(255,200,140,.08);border:1px solid rgba(232,182,74,.35)}
+.gfinal{background:linear-gradient(#fff6c0,#ffc838 55%,#d08810);-webkit-background-clip:text;background-clip:text;color:transparent}
+.grank{font-family:"Yuji Syuku",serif}
+.grow .main{background:linear-gradient(#ff6a4a,#c4281a);border:2px solid #ffd27a;box-shadow:0 0 20px rgba(255,90,40,.6)}
+.grow .sub{background:linear-gradient(#4a2a22,#2a140e);border:2px solid #8a6020}
+#bagbtn,#sound{border:2px solid transparent;background:linear-gradient(#2c140c,#170806) padding-box,var(--gold) border-box;color:#ffe9a0}
+.bagbox{border:3px solid transparent;background:linear-gradient(#3a1a14,#1c0a0c) padding-box,var(--gold) border-box}
+.baghead h2{font-family:"Yuji Syuku",serif;color:#ffe9a0}
+.bagitem{background:#2a140e}
+/* タイトル */
+#title h1{background:linear-gradient(#fff8d0,#ffd24a 45%,#e08a10 70%,#fff0a0);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 18px rgba(255,160,40,.55)) drop-shadow(0 4px 0 #5a1a06);text-shadow:none;letter-spacing:.06em}
+#title .sub{display:inline-flex;align-items:center;gap:10px;padding:4px 20px;border-radius:999px;background:rgba(20,8,10,.6);border:1px solid rgba(232,182,74,.6);color:#fff1d0}
+#title .sub::before,#title .sub::after{content:"🌸"}
+.lv{border:3px solid transparent;background:linear-gradient(#3a1a14,#1c0a0c) padding-box,var(--gold) border-box;box-shadow:0 10px 30px rgba(0,0,0,.6)}
+.lv b{font-family:"Yuji Syuku",serif;font-size:27px;text-shadow:0 2px 0 #3a1206}
+.lv:hover,.lv:focus-visible{box-shadow:0 0 28px rgba(255,190,80,.7)}
+.howto{padding:4px 14px;border-radius:999px;background:rgba(20,8,10,.5)}
 @media (prefers-reduced-motion:reduce){.lv{transition:none}}
 </style>
 </head>
