@@ -68,29 +68,13 @@ function buildChart(key, ev, bars) {
 }
 const LEAD = 2.6;            // 曲が始まるまで
 const JUDGE = { great: 0.06, ok: 0.12 };
-const CY = 384, DR = 104;
-const TY = CY - DR - 62;   // 上のレーンの輪
-const TOPV = 0.5;          // 上から来る印の速さ（横の何倍か）
+const CY = 352, DR = 124;
 const JL = VW / 2 - DR - 62, JR = VW / 2 + DR + 62;
 // 左右に「赤（ドン）」と「青（カッ）」のボタン。赤は内側、青は外側
 const BTNS = [
   { side: 'L', c: 'blue', x: 138, y: 592, key: 'D' }, { side: 'L', c: 'red', x: 326, y: 592, key: 'F' },
   { side: 'R', c: 'red', x: VW - 326, y: 592, key: 'J' }, { side: 'R', c: 'blue', x: VW - 138, y: 592, key: 'K' },
-  { side: 'U', c: 'red', x: VW / 2, y: 588, key: 'Space', r: 70 },
 ];
-// 上から来る赤い印：小節ごとに、空いている8分の位置から選んで足す
-const TOP_PLAN = {
-  easy: { every: 2, n: 1, prefer: [6, 4, 2] },
-  normal: { every: 1, n: 1, prefer: [6, 2, 4] },
-  hard: { every: 1, n: 1, prefer: [6, 2, 4, 3, 7] },
-};
-function topSlots(key, b, bar) {
-  const p = TOP_PLAN[key];
-  if (b === 0 || b % p.every !== p.every - 1 && p.every > 1) return [];
-  // 横の印のすぐ隣は避けて、たたきやすくする
-  const free = (i) => bar[i] === '.' && ((bar[i - 1] || '.') === '.' || (bar[i + 1] || '.') === '.');
-  return p.prefer.filter(free).slice(0, p.n);
-}
 const BR = 82;
 const COL = {
   red: { grad: ['#ffb080', '#ff4a2a', '#a8200a'], fx: '#ff6a3a', name: 'ドン' },
@@ -115,10 +99,8 @@ function makeLevel(key) {
   const chart = buildChart(key, song.ev, SONGS[key].length * 8);
   const notes = [];
   chart.forEach((bar, b) => {
-    const tops = topSlots(key, b, bar);
     [...bar].forEach((ch, i) => {
       if (ch !== '.') notes.push({ t: LEAD + (b * 8 + i) * SLOT, s: ch, c: noteColor(key, b, i) });
-      else if (tops.includes(i)) notes.push({ t: LEAD + (b * 8 + i) * SLOT, s: 'U', c: 'red' });
     });
   });
   // 全部「良」でつないだときの点数（ランクの基準）
@@ -128,8 +110,8 @@ function makeLevel(key) {
   return {
     id: 'taiko-' + key, title: `祭り太鼓（${NAMES[key]}）`, level: NAMES[key], notes: notes.length,
     how: ['モーツァルトの「トルコ行進曲」に合わせて、流れてくる印が太鼓の横の輪に重なった瞬間にたたこう。', '左から来る印は左のボタン、右から来る印は右のボタン。',
-      '赤い印（ドン）は赤いボタン、青い印（カッ）は青いボタン！', '金のふちの大きな印は、左右の同じ色をいっしょにたたく。', '上から来る赤い印は、まん中の「上」のボタン！', '続けて当てるほど点が上がる。ゲージがたまると「お祭りモード」で点数2倍！'],
-    controls: { touch: '左右の赤・青のボタンと、まん中の上のボタンをタップ', mouse: '左：D＝青・F＝赤　右：J＝赤・K＝青　上：スペース（ボタンのクリックでも可）' },
+      '赤い印（ドン）は赤いボタン、青い印（カッ）は青いボタン！', '金のふちの大きな印は、左右の同じ色をいっしょにたたく。', '続けて当てるほど点が上がる。ゲージがたまると「お祭りモード」で点数2倍！'],
+    controls: { touch: '左右の赤・青のボタンをタップ（両手で！）', mouse: '左：D＝青・F＝赤　右：J＝赤・K＝青（ボタンのクリックでも可）' },
     ranks: PRIZES[key].map(([rank, name, icon], i) => ({ min: Math.round(max * cut[i]), rank, name, icon })),
     create(g) { return new Taiko(g, L); },
   };
@@ -146,11 +128,11 @@ class Taiko {
     this.counts = { great: 0, ok: 0, miss: 0 };
     this.gauge = 0; this.fever = 0;
     this.started = false;
-    this.drumHit = { L: 0, R: 0, U: 0 };
-    this.btnHit = { Lred: 0, Lblue: 0, Rred: 0, Rblue: 0, Ured: 0 };
+    this.drumHit = { L: 0, R: 0 };
+    this.btnHit = { Lred: 0, Lblue: 0, Rred: 0, Rblue: 0 };
     this.judgeTxt = null;
     this.scene = new Scene();
-    this.laneFlash = { L: 0, R: 0, U: 0 };
+    this.laneFlash = { L: 0, R: 0 };
     this.btnFlower = Array.from({ length: 5 }, () => ({ a: rand(0, TAU), d: rand(0.2, 0.75), r: rand(12, 22), rot: rand(0, TAU) }));
     this.feverT = 0;
   }
@@ -232,13 +214,12 @@ class Taiko {
     let best = null, bd = BR * 1.35;
     for (const b of BTNS) { const d = Math.hypot(p.x - b.x, p.y - b.y) * BR / (b.r || BR); if (d < bd) { bd = d; best = b; } }
     if (best) return this.hit(best.side, best.c);
-    if (Math.abs(p.x - VW / 2) < 150 && (p.y > 480 || p.y < TY + 60)) return this.hit('U', 'red');
     if (p.x < VW / 2) this.hit('L', p.x < 232 ? 'blue' : 'red');
     else this.hit('R', p.x > VW - 232 ? 'blue' : 'red');
   }
   key(code, down) {
     if (!down) return;
-    const map = { Space: ['U', 'red'], KeyG: ['U', 'red'], KeyH: ['U', 'red'], KeyD: ['L', 'blue'], KeyF: ['L', 'red'], KeyJ: ['R', 'red'], KeyK: ['R', 'blue'], KeyS: ['L', 'blue'], KeyL: ['R', 'blue'] };
+    const map = { KeyD: ['L', 'blue'], KeyF: ['L', 'red'], KeyJ: ['R', 'red'], KeyK: ['R', 'blue'], KeyS: ['L', 'blue'], KeyL: ['R', 'blue'] };
     if (map[code]) this.hit(...map[code]);
   }
 
@@ -252,7 +233,7 @@ class Taiko {
     let best = null, bd = 9;
     for (const n of this.notes) {
       if (n.done) continue;
-      if (n.s !== side && !(n.s === 'B' && side !== 'U')) continue;
+      if (n.s !== side && n.s !== 'B') continue;
       if (n.c !== color) continue;
       if (n.s === 'B' && (side === 'L' ? n.hitL : n.hitR)) continue;
       const d = Math.abs(n.t - t);
@@ -272,10 +253,10 @@ class Taiko {
   judge(n, kind, both = false) {
     const g = this.g;
     n.done = true; n.res = kind;
-    const P = { L: [JL, CY], R: [JR, CY], U: [VW / 2, TY] };
+    const P = { L: [JL, CY], R: [JR, CY] };
     const spots = n.s === 'B' ? [P.L, P.R] : [P[n.s]];
     if (kind === 'miss') {
-      if (this.combo >= 10) g.fx.pop(VW / 2, CY + 30, `${this.combo} コンボ とぎれた…`, { color: '#c8c0d8', size: 28, life: 0.9, rise: 20 });
+      if (this.combo >= 10) g.fx.pop(VW / 2, CY + DR + 40, `${this.combo} コンボ とぎれた…`, { color: '#c8c0d8', size: 28, life: 0.9, rise: 20 });
       this.combo = 0; this.counts.miss++;
       this.judgeTxt = { s: '不可', c: '#e8e4f0', t: 0, miss: true, lane: n.s };
       for (const [px, py] of spots) g.fx.burst(px, py, { n: 8, colors: ['#6a6478', '#a8a0b8'], speed: [40, 140], size: [5, 9], life: [0.3, 0.6], g: 200, drag: 3 });
@@ -294,7 +275,7 @@ class Taiko {
       g.fx.sparks(px, py, col, great ? 18 : 8);
       g.fx.burst(px, py, { n: great ? 10 : 4, colors: ['#ffd34d', '#fff1b0'], speed: [200, 520], size: [7, 12], life: [0.35, 0.7], g: 500, drag: 2.2, shape: 'star' });
       this.scene.gust(great ? 7 : 3, px, py);
-      this.laneFlash[py < CY ? 'U' : px < VW / 2 ? 'L' : 'R'] = 1;
+      this.laneFlash[px < VW / 2 ? 'L' : 'R'] = 1;
     }
     if (both) {
       g.fx.shake(9); g.sfx.don(1.2);
@@ -305,7 +286,7 @@ class Taiko {
     }
     if (this.combo > 0 && this.combo % 10 === 0) {
       const big = this.combo % 50 === 0;
-      g.fx.pop(VW / 2, CY + 20, `${this.combo} コンボ！`, { color: big ? '#ffd34d' : '#fff1d0', size: big ? 64 : 46, life: 1.2, rise: 40 });
+      g.fx.pop(VW / 2, CY + DR + 78, `${this.combo} コンボ！`, { color: big ? '#ffd34d' : '#fff1d0', size: big ? 64 : 46, life: 1.2, rise: 40 });
       this.scene.gust(big ? 60 : 24, VW / 2, CY - DR);
       if (big) { g.fx.firework(rand(200, 420), rand(110, 220)); g.fx.firework(rand(860, 1080), rand(110, 220)); g.fx.flash('#ffe8b0', 0.25); }
     }
@@ -326,12 +307,10 @@ class Taiko {
     this.pump();
     this.drumHit.L = Math.max(0, this.drumHit.L - dt * 6);
     this.drumHit.R = Math.max(0, this.drumHit.R - dt * 6);
-    this.drumHit.U = Math.max(0, this.drumHit.U - dt * 6);
     for (const k in this.btnHit) this.btnHit[k] = Math.max(0, this.btnHit[k] - dt * 6);
     if (this.judgeTxt) this.judgeTxt.t += dt;
     this.laneFlash.L = Math.max(0, this.laneFlash.L - dt * 4);
     this.laneFlash.R = Math.max(0, this.laneFlash.R - dt * 4);
-    this.laneFlash.U = Math.max(0, this.laneFlash.U - dt * 4);
     this.feverT += dt;
     this.scene.update(dt, this.fever > 0 ? 2.2 : 1);
     if (!this.started) return;
@@ -380,7 +359,6 @@ class Taiko {
         if (n.done) continue;
         const dx = (n.t - t) * this.L.speed;
         if (dx > 980) continue;
-        if (n.s === 'U') { this.drawNote(c, VW / 2, TY - dx * TOPV, n.c, false, false, 0, -1); continue; }
         if (n.s === 'L' || n.s === 'B') this.drawNote(c, JL - dx, CY, n.c, n.s === 'B', n.s === 'B' && n.hitL, -1, 0);
         if (n.s === 'R' || n.s === 'B') this.drawNote(c, JR + dx, CY, n.c, n.s === 'B', n.s === 'B' && n.hitR, 1, 0);
       }
@@ -433,25 +411,6 @@ class Taiko {
       c.fillRect(x0, CY - H - 5, x1 - x0, 9); c.fillRect(x0, CY + H - 4, x1 - x0, 9);
       c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
     }
-    // 上のレーン（赤だけ・上から下へ）
-    {
-      const x0 = VW / 2 - H, top = g.T, bot = TY;
-      const bg = c.createLinearGradient(0, top, 0, bot);
-      bg.addColorStop(0, 'rgba(8,4,18,.15)'); bg.addColorStop(1, 'rgba(8,4,18,.72)');
-      c.fillStyle = bg; c.fillRect(x0, top, H * 2, bot - top);
-      const f = this.laneFlash.U;
-      if (f > 0) {
-        const fl = c.createLinearGradient(0, bot, 0, bot - (bot - top) * 0.7);
-        fl.addColorStop(0, `rgba(255,120,80,${0.4 * f})`); fl.addColorStop(1, 'rgba(255,120,80,0)');
-        c.fillStyle = fl; c.fillRect(x0, top, H * 2, bot - top);
-      }
-      const ln = c.createLinearGradient(0, top, 0, bot);
-      ln.addColorStop(0, 'rgba(255,150,110,0)'); ln.addColorStop(0.5, 'rgba(255,150,110,.55)'); ln.addColorStop(1, '#ff8a5a');
-      c.fillStyle = ln; c.fillRect(x0 - 2, top, 3, bot - top); c.fillRect(x0 + H * 2 - 1, top, 3, bot - top);
-      c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.35;
-      c.fillRect(x0 - 5, top, 9, bot - top); c.fillRect(x0 + H * 2 - 4, top, 9, bot - top);
-      c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
-    }
     // 拍の線
     if (this.started) {
       const b0 = Math.floor((t - LEAD) / (SLOT * 4));
@@ -461,11 +420,10 @@ class Taiko {
         const strong = ((b % 2) + 2) % 2 === 0;
         c.fillStyle = strong ? 'rgba(255,230,190,.22)' : 'rgba(255,255,255,.08)';
         c.fillRect(JL - dx - 1, CY - 56, strong ? 3 : 2, 112); c.fillRect(JR + dx - 1, CY - 56, strong ? 3 : 2, 112);
-        c.fillRect(VW / 2 - 56, TY - dx * TOPV - 1, 112, strong ? 3 : 2);
       }
     }
     // 判定の輪
-    for (const [side, x, y, col] of [['L', JL, CY, '#ffc850'], ['R', JR, CY, '#ffc850'], ['U', VW / 2, TY, '#ff8a5a']]) {
+    for (const [side, x, y, col] of [['L', JL, CY, '#ffc850'], ['R', JR, CY, '#ffc850']]) {
       const k = this.drumHit[side];
       const r = 50 + k * 6;
       c.globalCompositeOperation = 'lighter';
@@ -480,7 +438,7 @@ class Taiko {
   }
 
   drawDrum(c, pulse, hot) {
-    const x = VW / 2, y = CY, k = Math.max(this.drumHit.L, this.drumHit.R, this.drumHit.U);
+    const x = VW / 2, y = CY, k = Math.max(this.drumHit.L, this.drumHit.R);
     const r = DR * (1 + k * 0.04 + pulse * 0.012);
     // 後光
     c.globalCompositeOperation = 'lighter';
@@ -595,7 +553,7 @@ class Taiko {
     if (!j || j.t > 0.6) return;
     const k = j.t / 0.6;
     const s = j.t < 0.12 ? easeOutBack(j.t / 0.12) * 1.15 : 1.15 - Math.min(1, (j.t - 0.12) / 0.15) * 0.15;
-    const at = { L: [JL, CY - 112], R: [JR, CY - 112], B: [VW / 2, CY - DR - 20], U: [VW / 2 + 150, TY] }[j.lane] || [VW / 2, CY - 112];
+    const at = { L: [JL, CY - 112], R: [JR, CY - 112], B: [VW / 2, CY - DR - 20] }[j.lane] || [VW / 2, CY - 112];
     const y = at[1] - (j.miss ? -k * 10 : k * 14);
     c.save(); c.translate(at[0], y); c.scale(s, s); c.globalAlpha = 1 - Math.max(0, (k - 0.6) / 0.4);
     const size = j.s.length > 1 ? 60 : 72;
@@ -611,7 +569,7 @@ class Taiko {
   }
 
   drawBanner(c, hot) {
-    const y = 694, w = 380, x0 = VW / 2 - w / 2, x1 = VW / 2 + w / 2;
+    const y = 640, w = 380, x0 = VW / 2 - w / 2, x1 = VW / 2 + w / 2;
     const g = this.g;
     // 金の線（ゲージ）
     c.fillStyle = 'rgba(40,20,8,.8)'; c.fillRect(x0, y - 3, w, 6);
@@ -662,8 +620,8 @@ class Taiko {
     c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, r - 2, 0, TAU); c.stroke();
     c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 6; c.beginPath(); c.arc(0, 0, r - 10, Math.PI * 1.1, Math.PI * 1.55); c.stroke();
     text(c, COL[b.c].name, 0, 2, { size: 50, font: FONT_BRUSH, color: '#fff8f0', stroke: red ? '#6a140a' : '#08205a', sw: 0.1 });
-    text(c, { L: '左', R: '右', U: '上' }[b.side], 0, -r * 0.6, { size: 18, color: 'rgba(255,255,255,.8)', stroke: null });
-    if (!this.g.touch) text(c, b.key === 'Space' ? 'スペース' : b.key, 0, r * 0.6, { size: 20, color: 'rgba(255,255,255,.8)', stroke: null });
+    text(c, { L: '左', R: '右' }[b.side], 0, -r * 0.6, { size: 18, color: 'rgba(255,255,255,.8)', stroke: null });
+    if (!this.g.touch) text(c, b.key, 0, r * 0.6, { size: 20, color: 'rgba(255,255,255,.8)', stroke: null });
     c.restore();
   }
 }
