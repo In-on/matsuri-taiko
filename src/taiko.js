@@ -35,13 +35,29 @@ const CHARTS = {
 const SONGS = { easy: ['A', 'B', 'A', 'C'], normal: ['A', 'B', 'A', 'C', 'A', 'B'], hard: ['A', 'B', 'A', 'C', 'A', 'B', 'A', 'C'] };
 const LEAD = 2.0;            // 曲が始まるまで
 const JUDGE = { great: 0.06, ok: 0.12 };
-const CY = 352, DR = 124;
+const CY = 384, DR = 104;
+const TY = CY - DR - 62;   // 上のレーンの輪
+const TOPV = 0.5;          // 上から来る印の速さ（横の何倍か）
 const JL = VW / 2 - DR - 62, JR = VW / 2 + DR + 62;
 // 左右に「赤（ドン）」と「青（カッ）」のボタン。赤は内側、青は外側
 const BTNS = [
   { side: 'L', c: 'blue', x: 138, y: 592, key: 'D' }, { side: 'L', c: 'red', x: 326, y: 592, key: 'F' },
   { side: 'R', c: 'red', x: VW - 326, y: 592, key: 'J' }, { side: 'R', c: 'blue', x: VW - 138, y: 592, key: 'K' },
+  { side: 'U', c: 'red', x: VW / 2, y: 588, key: 'Space', r: 70 },
 ];
+// 上から来る赤い印：小節ごとに、空いている8分の位置から選んで足す
+const TOP_PLAN = {
+  easy: { every: 2, n: 1, prefer: [6, 4, 2] },
+  normal: { every: 1, n: 1, prefer: [6, 2, 4, 7, 3] },
+  hard: { every: 1, n: 2, prefer: [6, 3, 2, 7, 5, 1] },
+};
+function topSlots(key, b, bar) {
+  const p = TOP_PLAN[key];
+  if (b === 0 || b % p.every !== p.every - 1 && p.every > 1) return [];
+  // 横の印のすぐ隣は避けて、たたきやすくする
+  const free = (i) => bar[i] === '.' && (key === 'hard' || (bar[i - 1] || '.') === '.' || (bar[i + 1] || '.') === '.');
+  return p.prefer.filter(free).slice(0, p.n);
+}
 const BR = 82;
 const COL = {
   red: { grad: ['#ffb080', '#ff4a2a', '#a8200a'], fx: '#ff6a3a', name: 'ドン' },
@@ -68,7 +84,13 @@ const SPEEDS = { easy: 300, normal: 360, hard: 450 };
 function makeLevel(key) {
   const chart = CHARTS[key];
   const notes = [];
-  chart.forEach((bar, b) => [...bar].forEach((ch, i) => { if (ch !== '.') notes.push({ t: LEAD + (b * 8 + i) * EIGHTH, s: ch, c: noteColor(key, b, i, ch) }); }));
+  chart.forEach((bar, b) => {
+    const tops = topSlots(key, b, bar);
+    [...bar].forEach((ch, i) => {
+      if (ch !== '.') notes.push({ t: LEAD + (b * 8 + i) * EIGHTH, s: ch, c: noteColor(key, b, i, ch) });
+      else if (tops.includes(i)) notes.push({ t: LEAD + (b * 8 + i) * EIGHTH, s: 'U', c: 'red' });
+    });
+  });
   // 全部「良」でつないだときの点数（ランクの基準）
   const max = notes.reduce((sum, n, i) => sum + 300 * (1 + Math.min(i, 50) / 50) * (n.s === 'B' ? 1.5 : 1), 0);
   const L = { key, notes, bars: chart.length, song: SONGS[key], speed: SPEEDS[key], end: LEAD + chart.length * 8 * EIGHTH, max };
@@ -76,8 +98,8 @@ function makeLevel(key) {
   return {
     id: 'taiko-' + key, title: `祭り太鼓（${NAMES[key]}）`, level: NAMES[key], notes: notes.length,
     how: ['祭囃子に合わせて、流れてくる印が太鼓の横の輪に重なった瞬間にたたこう。', '左から来る印は左のボタン、右から来る印は右のボタン。',
-      '赤い印（ドン）は赤いボタン、青い印（カッ）は青いボタン！', '金のふちの大きな印は、左右の同じ色をいっしょにたたく。', '続けて当てるほど点が上がる。ゲージがたまると「お祭りモード」で点数2倍！'],
-    controls: { touch: '左右の赤・青のボタンをタップ（両手で！）', mouse: '左：D＝青・F＝赤　右：J＝赤・K＝青（ボタンのクリックでも可）' },
+      '赤い印（ドン）は赤いボタン、青い印（カッ）は青いボタン！', '金のふちの大きな印は、左右の同じ色をいっしょにたたく。', '上から来る赤い印は、まん中の「上」のボタン！', '続けて当てるほど点が上がる。ゲージがたまると「お祭りモード」で点数2倍！'],
+    controls: { touch: '左右の赤・青のボタンと、まん中の上のボタンをタップ', mouse: '左：D＝青・F＝赤　右：J＝赤・K＝青　上：スペース（ボタンのクリックでも可）' },
     ranks: PRIZES[key].map(([rank, name, icon], i) => ({ min: Math.round(max * cut[i]), rank, name, icon })),
     create(g) { return new Taiko(g, L); },
   };
@@ -94,11 +116,11 @@ class Taiko {
     this.counts = { great: 0, ok: 0, miss: 0 };
     this.gauge = 0; this.fever = 0;
     this.started = false;
-    this.drumHit = { L: 0, R: 0 };
-    this.btnHit = { Lred: 0, Lblue: 0, Rred: 0, Rblue: 0 };
+    this.drumHit = { L: 0, R: 0, U: 0 };
+    this.btnHit = { Lred: 0, Lblue: 0, Rred: 0, Rblue: 0, Ured: 0 };
     this.judgeTxt = null;
     this.scene = new Scene();
-    this.laneFlash = { L: 0, R: 0 };
+    this.laneFlash = { L: 0, R: 0, U: 0 };
     this.btnFlower = Array.from({ length: 5 }, () => ({ a: rand(0, TAU), d: rand(0.2, 0.75), r: rand(12, 22), rot: rand(0, TAU) }));
     this.feverT = 0;
   }
@@ -143,14 +165,15 @@ class Taiko {
   down(p) {
     // いちばん近いボタン。ボタンの外なら、左右の半分と外側／内側で決める
     let best = null, bd = BR * 1.35;
-    for (const b of BTNS) { const d = Math.hypot(p.x - b.x, p.y - b.y); if (d < bd) { bd = d; best = b; } }
+    for (const b of BTNS) { const d = Math.hypot(p.x - b.x, p.y - b.y) * BR / (b.r || BR); if (d < bd) { bd = d; best = b; } }
     if (best) return this.hit(best.side, best.c);
+    if (Math.abs(p.x - VW / 2) < 150 && (p.y > 480 || p.y < TY + 60)) return this.hit('U', 'red');
     if (p.x < VW / 2) this.hit('L', p.x < 232 ? 'blue' : 'red');
     else this.hit('R', p.x > VW - 232 ? 'blue' : 'red');
   }
   key(code, down) {
     if (!down) return;
-    const map = { KeyD: ['L', 'blue'], KeyF: ['L', 'red'], KeyJ: ['R', 'red'], KeyK: ['R', 'blue'], KeyS: ['L', 'blue'], KeyL: ['R', 'blue'] };
+    const map = { Space: ['U', 'red'], KeyG: ['U', 'red'], KeyH: ['U', 'red'], KeyD: ['L', 'blue'], KeyF: ['L', 'red'], KeyJ: ['R', 'red'], KeyK: ['R', 'blue'], KeyS: ['L', 'blue'], KeyL: ['R', 'blue'] };
     if (map[code]) this.hit(...map[code]);
   }
 
@@ -164,7 +187,7 @@ class Taiko {
     let best = null, bd = 9;
     for (const n of this.notes) {
       if (n.done) continue;
-      if (n.s !== side && n.s !== 'B') continue;
+      if (n.s !== side && !(n.s === 'B' && side !== 'U')) continue;
       if (n.c !== color) continue;
       if (n.s === 'B' && (side === 'L' ? n.hitL : n.hitR)) continue;
       const d = Math.abs(n.t - t);
@@ -184,30 +207,29 @@ class Taiko {
   judge(n, kind, both = false) {
     const g = this.g;
     n.done = true; n.res = kind;
-    const x = n.s === 'R' ? JR : n.s === 'L' ? JL : VW / 2;
+    const P = { L: [JL, CY], R: [JR, CY], U: [VW / 2, TY] };
+    const spots = n.s === 'B' ? [P.L, P.R] : [P[n.s]];
     if (kind === 'miss') {
-      if (this.combo >= 10) g.fx.pop(VW / 2, CY + DR + 40, `${this.combo} コンボ とぎれた…`, { color: '#c8c0d8', size: 28, life: 0.9, rise: 20 });
+      if (this.combo >= 10) g.fx.pop(VW / 2, CY + 30, `${this.combo} コンボ とぎれた…`, { color: '#c8c0d8', size: 28, life: 0.9, rise: 20 });
       this.combo = 0; this.counts.miss++;
-      this.judgeTxt = { s: '不可', c: '#e8e4f0', t: 0, miss: true };
-      const sides = n.s === 'B' ? [JL, JR] : [x];
-      for (const px of sides) g.fx.burst(px, CY, { n: 8, colors: ['#6a6478', '#a8a0b8'], speed: [40, 140], size: [5, 9], life: [0.3, 0.6], g: 200, drag: 3 });
+      this.judgeTxt = { s: '不可', c: '#e8e4f0', t: 0, miss: true, lane: n.s };
+      for (const [px, py] of spots) g.fx.burst(px, py, { n: 8, colors: ['#6a6478', '#a8a0b8'], speed: [40, 140], size: [5, 9], life: [0.3, 0.6], g: 200, drag: 3 });
       return;
     }
     this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo);
     this.counts[kind]++;
     const base = (kind === 'great' ? 300 : 120) * (1 + Math.min(this.combo - 1, 50) / 50) * (both ? 1.5 : 1) * (this.fever > 0 ? 2 : 1);
     g.score += Math.round(base); g.host._showScore(true);
-    this.judgeTxt = { s: kind === 'great' ? '良' : '可', c: kind === 'great' ? '#ffd34d' : '#bfe6ff', t: 0 };
+    this.judgeTxt = { s: kind === 'great' ? '良' : '可', c: kind === 'great' ? '#ffd34d' : '#bfe6ff', t: 0, lane: n.s };
     const col = COL[n.c].fx;
-    const pts = both ? [JL, JR] : [x];
     const great = kind === 'great';
-    for (const px of pts) {
-      g.fx.ring(px, CY, col, 36, great ? 130 : 95, 0.38, great ? 10 : 6);
-      if (great) g.fx.ring(px, CY, '#fff6d8', 20, 80, 0.25, 4);
-      g.fx.sparks(px, CY, col, great ? 18 : 8);
-      g.fx.burst(px, CY, { n: great ? 10 : 4, colors: ['#ffd34d', '#fff1b0'], speed: [200, 520], size: [7, 12], life: [0.35, 0.7], g: 500, drag: 2.2, shape: 'star' });
-      this.scene.gust(great ? 7 : 3, px, CY);
-      this.laneFlash[px < VW / 2 ? 'L' : 'R'] = 1;
+    for (const [px, py] of spots) {
+      g.fx.ring(px, py, col, 36, great ? 130 : 95, 0.38, great ? 10 : 6);
+      if (great) g.fx.ring(px, py, '#fff6d8', 20, 80, 0.25, 4);
+      g.fx.sparks(px, py, col, great ? 18 : 8);
+      g.fx.burst(px, py, { n: great ? 10 : 4, colors: ['#ffd34d', '#fff1b0'], speed: [200, 520], size: [7, 12], life: [0.35, 0.7], g: 500, drag: 2.2, shape: 'star' });
+      this.scene.gust(great ? 7 : 3, px, py);
+      this.laneFlash[py < CY ? 'U' : px < VW / 2 ? 'L' : 'R'] = 1;
     }
     if (both) {
       g.fx.shake(9); g.sfx.don(1.2);
@@ -218,7 +240,7 @@ class Taiko {
     }
     if (this.combo > 0 && this.combo % 10 === 0) {
       const big = this.combo % 50 === 0;
-      g.fx.pop(VW / 2, CY + DR + 78, `${this.combo} コンボ！`, { color: big ? '#ffd34d' : '#fff1d0', size: big ? 64 : 46, life: 1.2, rise: 40 });
+      g.fx.pop(VW / 2, CY + 20, `${this.combo} コンボ！`, { color: big ? '#ffd34d' : '#fff1d0', size: big ? 64 : 46, life: 1.2, rise: 40 });
       this.scene.gust(big ? 60 : 24, VW / 2, CY - DR);
       if (big) { g.fx.firework(rand(200, 420), rand(110, 220)); g.fx.firework(rand(860, 1080), rand(110, 220)); g.fx.flash('#ffe8b0', 0.25); }
     }
@@ -238,10 +260,12 @@ class Taiko {
     const g = this.g;
     this.drumHit.L = Math.max(0, this.drumHit.L - dt * 6);
     this.drumHit.R = Math.max(0, this.drumHit.R - dt * 6);
+    this.drumHit.U = Math.max(0, this.drumHit.U - dt * 6);
     for (const k in this.btnHit) this.btnHit[k] = Math.max(0, this.btnHit[k] - dt * 6);
     if (this.judgeTxt) this.judgeTxt.t += dt;
     this.laneFlash.L = Math.max(0, this.laneFlash.L - dt * 4);
     this.laneFlash.R = Math.max(0, this.laneFlash.R - dt * 4);
+    this.laneFlash.U = Math.max(0, this.laneFlash.U - dt * 4);
     this.feverT += dt;
     this.scene.update(dt, this.fever > 0 ? 2.2 : 1);
     if (!this.started) return;
@@ -290,8 +314,9 @@ class Taiko {
         if (n.done) continue;
         const dx = (n.t - t) * this.L.speed;
         if (dx > 980) continue;
-        if (n.s === 'L' || n.s === 'B') this.drawNote(c, JL - dx, n.c, n.s === 'B', n.s === 'B' && n.hitL, -1);
-        if (n.s === 'R' || n.s === 'B') this.drawNote(c, JR + dx, n.c, n.s === 'B', n.s === 'B' && n.hitR, 1);
+        if (n.s === 'U') { this.drawNote(c, VW / 2, TY - dx * TOPV, n.c, false, false, 0, -1); continue; }
+        if (n.s === 'L' || n.s === 'B') this.drawNote(c, JL - dx, CY, n.c, n.s === 'B', n.s === 'B' && n.hitL, -1, 0);
+        if (n.s === 'R' || n.s === 'B') this.drawNote(c, JR + dx, CY, n.c, n.s === 'B', n.s === 'B' && n.hitR, 1, 0);
       }
     }
     // 花びら（手前）
@@ -342,6 +367,25 @@ class Taiko {
       c.fillRect(x0, CY - H - 5, x1 - x0, 9); c.fillRect(x0, CY + H - 4, x1 - x0, 9);
       c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
     }
+    // 上のレーン（赤だけ・上から下へ）
+    {
+      const x0 = VW / 2 - H, top = g.T, bot = TY;
+      const bg = c.createLinearGradient(0, top, 0, bot);
+      bg.addColorStop(0, 'rgba(8,4,18,.15)'); bg.addColorStop(1, 'rgba(8,4,18,.72)');
+      c.fillStyle = bg; c.fillRect(x0, top, H * 2, bot - top);
+      const f = this.laneFlash.U;
+      if (f > 0) {
+        const fl = c.createLinearGradient(0, bot, 0, bot - (bot - top) * 0.7);
+        fl.addColorStop(0, `rgba(255,120,80,${0.4 * f})`); fl.addColorStop(1, 'rgba(255,120,80,0)');
+        c.fillStyle = fl; c.fillRect(x0, top, H * 2, bot - top);
+      }
+      const ln = c.createLinearGradient(0, top, 0, bot);
+      ln.addColorStop(0, 'rgba(255,150,110,0)'); ln.addColorStop(0.5, 'rgba(255,150,110,.55)'); ln.addColorStop(1, '#ff8a5a');
+      c.fillStyle = ln; c.fillRect(x0 - 2, top, 3, bot - top); c.fillRect(x0 + H * 2 - 1, top, 3, bot - top);
+      c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.35;
+      c.fillRect(x0 - 5, top, 9, bot - top); c.fillRect(x0 + H * 2 - 4, top, 9, bot - top);
+      c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+    }
     // 拍の線
     if (this.started) {
       const b0 = Math.floor((t - LEAD) / (EIGHTH * 2));
@@ -351,25 +395,26 @@ class Taiko {
         const strong = ((b % 4) + 4) % 4 === 0;
         c.fillStyle = strong ? 'rgba(255,230,190,.22)' : 'rgba(255,255,255,.08)';
         c.fillRect(JL - dx - 1, CY - 56, strong ? 3 : 2, 112); c.fillRect(JR + dx - 1, CY - 56, strong ? 3 : 2, 112);
+        c.fillRect(VW / 2 - 56, TY - dx * TOPV - 1, 112, strong ? 3 : 2);
       }
     }
     // 判定の輪
-    for (const [side, x, col] of [['L', JL, '#ffc850'], ['R', JR, '#ffc850']]) {
+    for (const [side, x, y, col] of [['L', JL, CY, '#ffc850'], ['R', JR, CY, '#ffc850'], ['U', VW / 2, TY, '#ff8a5a']]) {
       const k = this.drumHit[side];
       const r = 50 + k * 6;
       c.globalCompositeOperation = 'lighter';
-      const gl = c.createRadialGradient(x, CY, r - 10, x, CY, r + 34 + k * 20);
+      const gl = c.createRadialGradient(x, y, r - 10, x, y, r + 34 + k * 20);
       gl.addColorStop(0, col); gl.addColorStop(1, 'rgba(0,0,0,0)');
-      c.globalAlpha = 0.45 + k * 0.4; c.fillStyle = gl; c.beginPath(); c.arc(x, CY, r + 34 + k * 20, 0, TAU); c.fill();
+      c.globalAlpha = 0.45 + k * 0.4; c.fillStyle = gl; c.beginPath(); c.arc(x, y, r + 34 + k * 20, 0, TAU); c.fill();
       c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
-      c.fillStyle = 'rgba(12,6,20,.82)'; c.beginPath(); c.arc(x, CY, r - 4, 0, TAU); c.fill();
-      c.strokeStyle = col; c.lineWidth = 9; c.beginPath(); c.arc(x, CY, r, 0, TAU); c.stroke();
-      c.strokeStyle = 'rgba(255,240,210,.7)'; c.lineWidth = 1.5; c.beginPath(); c.arc(x, CY, r - 9, 0, TAU); c.stroke();
+      c.fillStyle = 'rgba(12,6,20,.82)'; c.beginPath(); c.arc(x, y, r - 4, 0, TAU); c.fill();
+      c.strokeStyle = col; c.lineWidth = 9; c.beginPath(); c.arc(x, y, r, 0, TAU); c.stroke();
+      c.strokeStyle = 'rgba(255,240,210,.7)'; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, r - 9, 0, TAU); c.stroke();
     }
   }
 
   drawDrum(c, pulse, hot) {
-    const x = VW / 2, y = CY, k = Math.max(this.drumHit.L, this.drumHit.R);
+    const x = VW / 2, y = CY, k = Math.max(this.drumHit.L, this.drumHit.R, this.drumHit.U);
     const r = DR * (1 + k * 0.04 + pulse * 0.012);
     // 後光
     c.globalCompositeOperation = 'lighter';
@@ -444,36 +489,38 @@ class Taiko {
     }
   }
 
-  drawNote(c, x, color, big, half, dir) {
+  drawNote(c, x, y, color, big, half, dx, dy) {
     const r = big ? 44 : 34;
     const col = COL[color].grad;
-    if (x < this.g.L - 60 || x > this.g.R + 60) return;
+    if (x < this.g.L - 60 || x > this.g.R + 60 || y < this.g.T - 60) return;
     c.globalAlpha = half ? 0.45 : 1;
     // 尾（流れてくる向きの後ろ）
     c.globalCompositeOperation = 'lighter';
-    const tl = c.createLinearGradient(x, 0, x + dir * 110, 0);
+    const tl = c.createLinearGradient(x, y, x + dx * 110, y + dy * 110);
     tl.addColorStop(0, col[1]); tl.addColorStop(1, 'rgba(0,0,0,0)');
     c.globalAlpha = (half ? 0.15 : 0.35); c.fillStyle = tl;
-    c.beginPath(); c.moveTo(x, CY - r * 0.7); c.lineTo(x + dir * 110, CY - 4); c.lineTo(x + dir * 110, CY + 4); c.lineTo(x, CY + r * 0.7); c.fill();
-    const gl = c.createRadialGradient(x, CY, r * 0.6, x, CY, r * 1.7);
+    const px = -dy, py = dx;  // 尾の幅の向き
+    c.beginPath(); c.moveTo(x + px * r * 0.7, y + py * r * 0.7); c.lineTo(x + dx * 110 + px * 4, y + dy * 110 + py * 4);
+    c.lineTo(x + dx * 110 - px * 4, y + dy * 110 - py * 4); c.lineTo(x - px * r * 0.7, y - py * r * 0.7); c.fill();
+    const gl = c.createRadialGradient(x, y, r * 0.6, x, y, r * 1.7);
     gl.addColorStop(0, col[1]); gl.addColorStop(1, 'rgba(0,0,0,0)');
-    c.globalAlpha = half ? 0.2 : 0.55; c.fillStyle = gl; c.beginPath(); c.arc(x, CY, r * 1.7, 0, TAU); c.fill();
+    c.globalAlpha = half ? 0.2 : 0.55; c.fillStyle = gl; c.beginPath(); c.arc(x, y, r * 1.7, 0, TAU); c.fill();
     c.globalCompositeOperation = 'source-over'; c.globalAlpha = half ? 0.45 : 1;
-    c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.arc(x + 2, CY + 5, r, 0, TAU); c.fill();
-    c.fillStyle = '#fffaf0'; c.beginPath(); c.arc(x, CY, r, 0, TAU); c.fill();
-    const bg = c.createRadialGradient(x - r * 0.3, CY - r * 0.35, 2, x, CY, r - 4);
+    c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.arc(x + 2, y + 5, r, 0, TAU); c.fill();
+    c.fillStyle = '#fffaf0'; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+    const bg = c.createRadialGradient(x - r * 0.3, y - r * 0.35, 2, x, y, r - 4);
     bg.addColorStop(0, col[0]); bg.addColorStop(0.55, col[1]); bg.addColorStop(1, col[2]);
-    c.fillStyle = bg; c.beginPath(); c.arc(x, CY, r - 5, 0, TAU); c.fill();
+    c.fillStyle = bg; c.beginPath(); c.arc(x, y, r - 5, 0, TAU); c.fill();
     if (big) {
-      const gd = c.createLinearGradient(x - r, CY - r, x + r, CY + r);
+      const gd = c.createLinearGradient(x - r, y - r, x + r, y + r);
       gd.addColorStop(0, '#fff1b0'); gd.addColorStop(0.5, '#d8a030'); gd.addColorStop(1, '#fff0a0');
-      c.strokeStyle = gd; c.lineWidth = 6; c.beginPath(); c.arc(x, CY, r - 2, 0, TAU); c.stroke();
+      c.strokeStyle = gd; c.lineWidth = 6; c.beginPath(); c.arc(x, y, r - 2, 0, TAU); c.stroke();
     }
-    c.fillStyle = 'rgba(255,255,255,.4)'; c.beginPath(); c.ellipse(x - r * 0.22, CY - r * 0.42, r * 0.45, r * 0.18, -0.3, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.4)'; c.beginPath(); c.ellipse(x - r * 0.22, y - r * 0.42, r * 0.45, r * 0.18, -0.3, 0, TAU); c.fill();
     const label = COL[color].name;
     c.font = `${big ? 30 : 24}px ${FONT_BRUSH}`; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.lineWidth = 4; c.strokeStyle = 'rgba(30,10,20,.6)'; c.strokeText(label, x, CY + 2);
-    c.fillStyle = '#fff'; c.fillText(label, x, CY + 2);
+    c.lineWidth = 4; c.strokeStyle = 'rgba(30,10,20,.6)'; c.strokeText(label, x, y + 2);
+    c.fillStyle = '#fff'; c.fillText(label, x, y + 2);
     c.globalAlpha = 1;
   }
 
@@ -482,9 +529,10 @@ class Taiko {
     if (!j || j.t > 0.6) return;
     const k = j.t / 0.6;
     const s = j.t < 0.12 ? easeOutBack(j.t / 0.12) * 1.15 : 1.15 - Math.min(1, (j.t - 0.12) / 0.15) * 0.15;
-    const y = CY - DR - 58 - (j.miss ? -k * 10 : k * 14);
-    c.save(); c.translate(VW / 2, y); c.scale(s, s); c.globalAlpha = 1 - Math.max(0, (k - 0.6) / 0.4);
-    const size = j.s.length > 1 ? 74 : 88;
+    const at = { L: [JL, CY - 112], R: [JR, CY - 112], B: [VW / 2, CY - DR - 20], U: [VW / 2 + 150, TY] }[j.lane] || [VW / 2, CY - 112];
+    const y = at[1] - (j.miss ? -k * 10 : k * 14);
+    c.save(); c.translate(at[0], y); c.scale(s, s); c.globalAlpha = 1 - Math.max(0, (k - 0.6) / 0.4);
+    const size = j.s.length > 1 ? 60 : 72;
     c.font = `${size}px ${FONT_BRUSH}`; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.lineJoin = 'round';
     c.lineWidth = 14; c.strokeStyle = 'rgba(20,6,10,.85)'; c.strokeText(j.s, 0, 0);
@@ -497,7 +545,7 @@ class Taiko {
   }
 
   drawBanner(c, hot) {
-    const y = 640, w = 380, x0 = VW / 2 - w / 2, x1 = VW / 2 + w / 2;
+    const y = 694, w = 380, x0 = VW / 2 - w / 2, x1 = VW / 2 + w / 2;
     const g = this.g;
     // 金の線（ゲージ）
     c.fillStyle = 'rgba(40,20,8,.8)'; c.fillRect(x0, y - 3, w, 6);
@@ -529,7 +577,7 @@ class Taiko {
 
   drawButton(c, b) {
     const k = this.btnHit[b.side + b.c];
-    const r = BR * (1 - k * 0.08);
+    const r = (b.r || BR) * (1 - k * 0.08);
     const red = b.c === 'red';
     c.save(); c.translate(b.x, b.y);
     c.globalCompositeOperation = 'lighter';
@@ -548,8 +596,8 @@ class Taiko {
     c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, r - 2, 0, TAU); c.stroke();
     c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 6; c.beginPath(); c.arc(0, 0, r - 10, Math.PI * 1.1, Math.PI * 1.55); c.stroke();
     text(c, COL[b.c].name, 0, 2, { size: 50, font: FONT_BRUSH, color: '#fff8f0', stroke: red ? '#6a140a' : '#08205a', sw: 0.1 });
-    text(c, b.side === 'L' ? '左' : '右', 0, -r * 0.6, { size: 18, color: 'rgba(255,255,255,.8)', stroke: null });
-    if (!this.g.touch) text(c, b.key, 0, r * 0.6, { size: 20, color: 'rgba(255,255,255,.8)', stroke: null });
+    text(c, { L: '左', R: '右', U: '上' }[b.side], 0, -r * 0.6, { size: 18, color: 'rgba(255,255,255,.8)', stroke: null });
+    if (!this.g.touch) text(c, b.key === 'Space' ? 'スペース' : b.key, 0, r * 0.6, { size: 20, color: 'rgba(255,255,255,.8)', stroke: null });
     c.restore();
   }
 }

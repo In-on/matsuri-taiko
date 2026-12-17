@@ -46,8 +46,8 @@ function renderLevels() {
     box.appendChild(b);
   });
   document.getElementById('howto').textContent = touch
-    ? '赤い印は赤いボタン、青い印は青いボタン。左から来たら左、右から来たら右！'
-    : '左：D＝青・F＝赤　右：J＝赤・K＝青 ・ 1 2 3 キーで難しさを選ぶ';
+    ? '赤い印は赤、青い印は青のボタン。左右から来たら左右、上から来たら上のボタン！'
+    : '左：D＝青・F＝赤　右：J＝赤・K＝青　上：スペース ・ 1 2 3 キーで難しさを選ぶ';
 }
 renderLevels();
 addEventListener('keydown', (e) => {
