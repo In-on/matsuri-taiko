@@ -46,8 +46,8 @@ function renderLevels() {
     box.appendChild(b);
   });
   document.getElementById('howto').textContent = touch
-    ? '画面の左半分で左の太鼓、右半分で右の太鼓。金色の「両」は両方いっしょに！'
-    : 'F キーで左、J キーで右。金色の「両」は両方いっしょに！ ・ 1 2 3 キーで難しさを選ぶ';
+    ? '赤い印は赤いボタン、青い印は青いボタン。左から来たら左、右から来たら右！'
+    : '左：D＝青・F＝赤　右：J＝赤・K＝青 ・ 1 2 3 キーで難しさを選ぶ';
 }
 renderLevels();
 addEventListener('keydown', (e) => {
